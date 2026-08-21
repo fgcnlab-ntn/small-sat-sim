@@ -5,7 +5,11 @@ stopTime = datetime(2026,12,2,0,0,0);
 sampleTime = 60;
 
 inputFile = fullfile("gs_data", "gs.csv");
-outputFile = "GroundStation_coord_matlab_s1.csv";
+outputDir = "data";
+if ~isfolder(outputDir)
+    mkdir(outputDir);
+end
+outputFile = fullfile(outputDir, "gs_node.csv");
 
 if sampleTime <= 0
     error("gsRender:InvalidSampleTime", "sampleTime must be greater than zero.");
