@@ -18,7 +18,7 @@ if nargin == 0
     altitude = 550;
     total_plane = 4;            % km
     total_sat = 10 * total_plane;
-    inclination = 53;
+    inclination = 66;
     phase = 0;
 
     constellation_type = 'WalkerDelta';
@@ -28,7 +28,7 @@ if nargin == 0
     stopTime = datetime(2026,12,2,0,0,0);
     sampleTime = 60;
     enableViewer = false;
-    fastMode = true;
+    fastMode = false;
 end
 
 if nargin < 12
