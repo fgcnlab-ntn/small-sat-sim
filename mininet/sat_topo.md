@@ -289,49 +289,49 @@ mininet> sat0 ip route get 10.255.0.6
 Mininet CLI 指令的格式為：
 
 ```text
-<來源衛星> ping -c <次數> <目的衛星 loopback IP>
+<來源衛星> ping -I <來源衛星 loopback IP> -c <次數> <目的衛星 loopback IP>
 ```
 
 例如從 `sat0` ping 相鄰的 `sat1`：
 
 ```text
-mininet> sat0 ping -c 3 10.255.0.2
+mininet> sat0 ping -I 10.255.0.1 -c 3 10.255.0.2
 ```
 
 從 `sat0` ping 環狀拓撲另一側的 `sat5`：
 
 ```text
-mininet> sat0 ping -c 3 10.255.0.6
+mininet> sat0 ping -I 10.255.0.1 -c 3 10.255.0.6
 ```
 
 從 `sat9` 反向 ping `sat3`：
 
 ```text
-mininet> sat9 ping -c 3 10.255.0.4
+mininet> sat9 ping -I 10.255.0.10 -c 3 10.255.0.4
 ```
 
 若要由 `sat0` 依序測試其他九顆衛星，可執行：
 
 ```text
-mininet> sat0 ping -c 1 10.255.0.2
-mininet> sat0 ping -c 1 10.255.0.3
-mininet> sat0 ping -c 1 10.255.0.4
-mininet> sat0 ping -c 1 10.255.0.5
-mininet> sat0 ping -c 1 10.255.0.6
-mininet> sat0 ping -c 1 10.255.0.7
-mininet> sat0 ping -c 1 10.255.0.8
-mininet> sat0 ping -c 1 10.255.0.9
-mininet> sat0 ping -c 1 10.255.0.10
+mininet> sat0 ping -I 10.255.0.1 -c 1 10.255.0.2
+mininet> sat0 ping -I 10.255.0.1 -c 1 10.255.0.3
+mininet> sat0 ping -I 10.255.0.1 -c 1 10.255.0.4
+mininet> sat0 ping -I 10.255.0.1 -c 1 10.255.0.5
+mininet> sat0 ping -I 10.255.0.1 -c 1 10.255.0.6
+mininet> sat0 ping -I 10.255.0.1 -c 1 10.255.0.7
+mininet> sat0 ping -I 10.255.0.1 -c 1 10.255.0.8
+mininet> sat0 ping -I 10.255.0.1 -c 1 10.255.0.9
+mininet> sat0 ping -I 10.255.0.1 -c 1 10.255.0.10
 ```
 
-目前腳本的靜態路由是針對 loopback IP 建立，因此建議使用上表的 `10.255.0.x` 位址測試。Mininet 的 `pingall` 預設可能選用節點的 ISL 介面 IP，而不是 loopback IP；在目前的路由設計下，它不適合作為完整連通性的判定依據。
+目前腳本的靜態路由是針對 loopback IP 建立，因此必須用 `ping -I` 指定來源 loopback IP，讓回程封包也能使用已建立的 `/32` 路由。Mininet 的 `pingall` 預設可能選用節點的 ISL 介面 IP，而不是 loopback IP；在目前的路由設計下，它不適合作為完整連通性的判定依據。
 
 ## 查看封包經過的路徑
 
 若系統已安裝 `traceroute`，可以查看 `sat0` 到 `sat5` 的逐跳路徑：
 
 ```text
-mininet> sat0 traceroute -n 10.255.0.6
+mininet> sat0 traceroute -n -s 10.255.0.1 10.255.0.6
 ```
 
 在目前的環狀拓撲中，程式以總延遲作為最短路徑成本。當順時針和逆時針延遲相同時，實際選擇方向由 Dijkstra 搜尋時的節點順序決定。

@@ -128,7 +128,7 @@ def run_mininet(args: argparse.Namespace, links: list[LinkRecord]) -> None:
             nodes[link.src], nodes[link.dst], cls=TCLink,
             params1={"ip": f"{src_ip}/30"}, params2={"ip": f"{dst_ip}/30"},
             bw=link.bandwidth_mbps, delay=f"{link.delay_ms:.6f}ms", loss=link.loss_pct,
-            max_queue_size=1000,
+            max_queue_size=1000, use_tbf=True,
         )
         gateway[(link.src, link.dst)] = (dst_ip, mn_link.intf1.name)
         gateway[(link.dst, link.src)] = (src_ip, mn_link.intf2.name)
@@ -154,7 +154,7 @@ def run_mininet(args: argparse.Namespace, links: list[LinkRecord]) -> None:
             info(f"[{name}]\n{nodes[name].cmd('ip route')}\n")
         first, last = args.satellites[0], args.satellites[-1]
         info(f"*** Testing {first} -> {last} ({loopbacks[last]})\n")
-        info(nodes[first].cmd(f"ping -c 3 {loopbacks[last]}"))
+        info(nodes[first].cmd(f"ping -I {loopbacks[first]} -c 3 {loopbacks[last]}"))
         if not args.no_cli:
             info("*** Mininet CLI (type exit to stop)\n")
             CLI(net)
