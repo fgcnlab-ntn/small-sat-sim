@@ -30,7 +30,14 @@ class LinkMode(enum.Enum):
 
 class Link:
     def __init__(
-        self, scenario: "Scenario", peers: Iterable["Terminal"], link_type: LinkType = LinkType.DEFAULT_LINK
+        self,
+        scenario: "Scenario",
+        peers: Iterable["Terminal"],
+        link_type: LinkType = LinkType.DEFAULT_LINK,
+        bandwidth_bps: float = 100_000_000.0,
+        propagation_delay_ms: float = None,
+        queue_delay_ms: float = 0.0,
+        loss_rate: float = 0.0,
     ) -> None:
         if len(peers) != 2:
             raise
@@ -43,6 +50,13 @@ class Link:
         self.scenario: "Scenario" = scenario
         self.peers: Iterable["Terminal"] = peers
         self.link_type: LinkType = link_type
+        if bandwidth_bps <= 0 or queue_delay_ms < 0 or not 0 <= loss_rate <= 1:
+            raise ValueError("invalid link performance properties")
+        self.bandwidth_bps = bandwidth_bps
+        self.propagation_delay_ms = propagation_delay_ms
+        self.queue_delay_ms = queue_delay_ms
+        self.loss_rate = loss_rate
+        self.available_at_ms = 0.0
 
         peers[0]._connect(peers[1], self)
         peers[1]._connect(peers[0], self)
@@ -51,6 +65,19 @@ class Link:
 
     def get_distance(self) -> float:
         return distance(self.peers[0].get_position(), self.peers[1].get_position())
+
+    def get_propagation_delay_ms(self) -> float:
+        if self.propagation_delay_ms is not None:
+            return self.propagation_delay_ms
+        return self.get_distance() / 299_792_458.0 * 1000.0
+
+    def transmission_delay_ms(self, payload_bytes: int) -> float:
+        if payload_bytes < 0:
+            raise ValueError("payload_bytes must be non-negative")
+        return payload_bytes * 8 / self.bandwidth_bps * 1000.0
+
+    def latency_ms(self, payload_bytes: int) -> float:
+        return self.get_propagation_delay_ms() + self.transmission_delay_ms(payload_bytes) + self.queue_delay_ms
 
 
 class LinkManager:
@@ -140,9 +167,17 @@ class LinkManager:
                     self.satellites_pairs[sat_peers] = self.satellites_pairs.get(sat_peers, 0) + 1
 
                     d = link.get_distance()
-                    self.terminal_graph.add_edge(m, n, weight=d)
+                    edge_data = {
+                        "weight": d,
+                        "distance_m": d,
+                        "propagation_delay_ms": link.get_propagation_delay_ms(),
+                        "bandwidth_bps": link.bandwidth_bps,
+                        "queue_delay_ms": link.queue_delay_ms,
+                        "loss_rate": link.loss_rate,
+                    }
+                    self.terminal_graph.add_edge(m, n, **edge_data)
                     if self.satellites_pairs[sat_peers] == 1:
-                        self.satellites_graph.add_edge(u, v, weight=d)
+                        self.satellites_graph.add_edge(u, v, **edge_data)
 
                     link.logger.begin(self.manager.scenario.timer.get_time())
 
@@ -187,8 +222,10 @@ class LinkManager:
     def update_link(self, m: "Terminal", n: "Terminal") -> None:
         peers = self.sort_peers(m, n)
         d = self.links[peers].get_distance()
-        self.satellites_graph.update([(m.carrier, n.carrier, {"weight": d})])
-        self.terminal_graph.update([(m, n, {"weight": d})])
+        link = self.links[peers]
+        data = {"weight": d, "distance_m": d, "propagation_delay_ms": link.get_propagation_delay_ms()}
+        self.satellites_graph.update([(m.carrier, n.carrier, data)])
+        self.terminal_graph.update([(m, n, data)])
 
     def reset_update_flag(self):
         self.update_flag = 0

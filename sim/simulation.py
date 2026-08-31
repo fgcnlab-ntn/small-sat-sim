@@ -3,7 +3,6 @@ from .manager import *
 from .constellations import *
 from .platforms import *
 from .antenna import *
-from .model import *
 from .visualizer import Visualizer
 import datetime
 
