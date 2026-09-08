@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Iterable, List
+from typing import TYPE_CHECKING, Iterable
 from .logger import RelationLogger
 from .routing import *
 from .utils import distance
@@ -8,10 +8,9 @@ import pickle
 import networkx as nx
 
 if TYPE_CHECKING:
-    from simulation import Scenario
-    from manager import Manager
-    from platforms import Platform
-    from antenna import Terminal
+    from .simulation import Scenario
+    from .manager import Manager
+    from .platforms import Platform
 
 
 class LinkType(enum.Enum):
@@ -23,32 +22,22 @@ class LinkType(enum.Enum):
     INTER_LAYER_LINK = enum.auto()
 
 
-class LinkMode(enum.Enum):
-    RADIO_MODE = enum.auto()
-    OPTICAL_MODE = enum.auto()
-
-
 class Link:
     def __init__(
         self,
         scenario: "Scenario",
-        peers: Iterable["Terminal"],
+        peers: Iterable["Platform"],
         link_type: LinkType = LinkType.DEFAULT_LINK,
         bandwidth_bps: float = 100_000_000.0,
         propagation_delay_ms: float = None,
         queue_delay_ms: float = 0.0,
         loss_rate: float = 0.0,
     ) -> None:
-        if len(peers) != 2:
-            raise
-        if peers[0] == peers[1]:
-            raise
-
-        if peers[0] > peers[1]:
-            peers: List["Terminal"] = list(reversed(peers))
-
-        self.scenario: "Scenario" = scenario
-        self.peers: Iterable["Terminal"] = peers
+        peers = tuple(peers)
+        if len(peers) != 2 or peers[0] == peers[1]:
+            raise ValueError("a link requires two distinct nodes")
+        self.scenario = scenario
+        self.peers = tuple(sorted(peers))
         self.link_type: LinkType = link_type
         if bandwidth_bps <= 0 or queue_delay_ms < 0 or not 0 <= loss_rate <= 1:
             raise ValueError("invalid link performance properties")
@@ -57,9 +46,6 @@ class Link:
         self.queue_delay_ms = queue_delay_ms
         self.loss_rate = loss_rate
         self.available_at_ms = 0.0
-
-        peers[0]._connect(peers[1], self)
-        peers[1]._connect(peers[0], self)
 
         self.logger = RelationLogger(self, self.scenario.timer.get_time())
 
@@ -81,154 +67,84 @@ class Link:
 
 
 class LinkManager:
-    def __init__(self, manager: "Manager", routing_policy: RoutingPolicy = DijkstraRoutingPolicy()) -> None:
+    """Manage one undirected link per pair of nodes."""
+
+    def __init__(self, manager: "Manager", routing_policy: RoutingPolicy = None) -> None:
         self.manager = manager
-        self.links: dict[tuple["Terminal"], Link] = {}
-        self.links_candidate: dict[tuple["Terminal"], Link] = {}
+        self.links: dict[tuple["Platform", "Platform"], Link] = {}
         self.loggers: list[RelationLogger] = []
+        # Includes both satellites and ground stations.
         self.satellites_graph: nx.Graph = nx.Graph()
-        self.terminal_graph: nx.Graph = nx.Graph()
-
-        self.satellites_pairs: dict[tuple["Platform"], int] = {}
-        self.satellites_pairs_candidate: dict[tuple["Platform"], int] = {}
-
-        self.routing_policy: RoutingPolicy = routing_policy
+        self.routing_policy = routing_policy if routing_policy is not None else DijkstraRoutingPolicy()
         self.routing_table: dict = None
-
-        self.update_flag: bool = True
+        self.update_flag = True
         self.new_established_link_count = 0
         self.new_removed_link_count = 0
 
-    def sort_peers(self, m, n) -> tuple:
-        if m > n:
-            return (n, m)
-        return (m, n)
+    def sort_peers(self, u: "Platform", v: "Platform") -> tuple:
+        return (v, u) if u > v else (u, v)
 
-    def exist_link(self, m: "Terminal", n: "Terminal") -> bool:
-        return self.sort_peers(m, n) in self.links
-
-    def exist_link_candidate(self, m: "Terminal", n: "Terminal") -> bool:
-        return self.sort_peers(m, n) in self.links_candidate
+    def exist_link(self, u: "Platform", v: "Platform") -> bool:
+        return self.sort_peers(u, v) in self.links
 
     def exist_link_between_platforms(self, u: "Platform", v: "Platform") -> bool:
-        return self.satellites_pairs.get(self.sort_peers(u, v), 0) > 0
+        return self.exist_link(u, v)
 
-    def exist_link_candidate_between_platforms(self, u: "Platform", v: "Platform") -> bool:
-        return self.satellites_pairs_candidate.get(self.sort_peers(u, v), 0) > 0
+    def get_link(self, u: "Platform", v: "Platform") -> Link | None:
+        return self.links.get(self.sort_peers(u, v))
 
-    def get_link(self, m: "Terminal", n: "Terminal") -> bool:
-        if self.exist_link(m, n):
-            return self.links[self.sort_peers(m, n)]
-        return None
+    def _edge_data(self, link: Link) -> dict:
+        d = link.get_distance()
+        return {
+            "weight": d,
+            "distance_m": d,
+            "propagation_delay_ms": link.get_propagation_delay_ms(),
+            "bandwidth_bps": link.bandwidth_bps,
+            "queue_delay_ms": link.queue_delay_ms,
+            "loss_rate": link.loss_rate,
+        }
 
-    def add_link(self, m: "Terminal", n: "Terminal", **kwargs) -> bool:
-        if self.exist_link(m, n) or self.exist_link_candidate(m, n):
+    def add_link(self, u: "Platform", v: "Platform", **kwargs) -> bool:
+        if u == v or u.manager is not self.manager or v.manager is not self.manager:
+            return False
+        if self.exist_link(u, v):
             return True
+        if u.get_link_remain() == 0 or v.get_link_remain() == 0 or not u.is_visible(v):
+            return False
 
-        u: Platform = m.carrier
-        v: Platform = n.carrier
+        link = Link(self.manager.scenario, self.sort_peers(u, v), **kwargs)
+        data = self._edge_data(link)
+        self.links[link.peers] = link
+        u.links[v] = link
+        v.links[u] = link
+        self.satellites_graph.add_edge(u, v, **data)
+        self.loggers.append(link.logger)
+        self.update_flag = True
+        self.new_established_link_count += 1
+        return True
 
-        if self.exist_link_between_platforms(u, v) or self.exist_link_candidate_between_platforms(u, v):
-            print(f"Warning: Enable more than one link between satellite {u.id} and {v.id}.")
+    def remove_link(self, u: "Platform", v: "Platform") -> bool:
+        peers = self.sort_peers(u, v)
+        link = self.links.get(peers)
+        if link is None:
+            return False
+        link.logger.end(self.manager.scenario.timer.get_time())
+        del self.links[peers]
+        del u.links[v]
+        del v.links[u]
+        self.satellites_graph.remove_edge(u, v)
+        self.update_flag = True
+        self.new_removed_link_count += 1
+        return True
 
-        peers = self.sort_peers(m, n)
-
-        if u.is_visible(v):
-            try:
-                link = Link(self.manager.scenario, peers, **kwargs)
-                self.links_candidate[peers] = link
-                sat_peers = self.sort_peers(u, v)
-                self.satellites_pairs_candidate[sat_peers] = self.satellites_pairs_candidate.get(sat_peers, 0) + 1
-                self.loggers.append(link.logger)
-
-                self.establish_link(self.links_candidate[peers])
-
-                return True
-            except Exception as e:
-                print("[ERROR]", e)
-                return False
-        else:
-            print(f"Warning: No line-of-sight between satellite {u.id} and {v.id}.")
-
-        return False
-
-    def establish_link(self, link: Link) -> bool:
-        m = link.peers[0]
-        n = link.peers[1]
-        u: Platform = m.carrier
-        v: Platform = n.carrier
-
-        if u.is_visible(v):
-            if m.is_ready() and n.is_ready():
-                try:
-                    self.links[link.peers] = link
-
-                    sat_peers = self.sort_peers(u, v)
-                    self.satellites_pairs[sat_peers] = self.satellites_pairs.get(sat_peers, 0) + 1
-
-                    d = link.get_distance()
-                    edge_data = {
-                        "weight": d,
-                        "distance_m": d,
-                        "propagation_delay_ms": link.get_propagation_delay_ms(),
-                        "bandwidth_bps": link.bandwidth_bps,
-                        "queue_delay_ms": link.queue_delay_ms,
-                        "loss_rate": link.loss_rate,
-                    }
-                    self.terminal_graph.add_edge(m, n, **edge_data)
-                    if self.satellites_pairs[sat_peers] == 1:
-                        self.satellites_graph.add_edge(u, v, **edge_data)
-
-                    link.logger.begin(self.manager.scenario.timer.get_time())
-
-                    self.satellites_pairs_candidate[self.sort_peers(u, v)] -= 1
-                    del self.links_candidate[link.peers]
-                    self.update_flag = True
-                    self.new_established_link_count += 1
-                    return True
-                except Exception as e:
-                    print(f"[ERROR] {e}")
-                    return False
-
-        return False
-
-    def remove_link(self, m: "Terminal", n: "Terminal") -> bool:
-        peers = self.sort_peers(m, n)
-        if peers in self.links:
-            self.links[peers].logger.end(self.manager.scenario.timer.get_time())
-            m._disconnect()
-            n._disconnect()
-            self.terminal_graph.remove_edge(m, n)
-
-            self.satellites_pairs[self.sort_peers(m.carrier, n.carrier)] -= 1
-            if self.satellites_pairs[self.sort_peers(m.carrier, n.carrier)] == 0:
-                self.satellites_graph.remove_edge(m.carrier, n.carrier)
-
-            del self.links[peers]
+    def update_link(self, u: "Platform", v: "Platform") -> None:
+        data = self._edge_data(self.links[self.sort_peers(u, v)])
+        if self.satellites_graph[u][v] != data:
+            self.satellites_graph[u][v].update(data)
             self.update_flag = True
-            self.new_removed_link_count += 1
-            return True
-        elif peers in self.links_candidate:
-            self.links_candidate[peers].logger.end(self.manager.scenario.timer.get_time())
-            m._disconnect()
-            n._disconnect()
-            self.satellites_pairs_candidate[self.sort_peers(m.carrier, n.carrier)] -= 1
-            del self.links_candidate[peers]
-            return True
-
-        print(f"Failed to remove link between {m.id} and {n.id}.")
-        return False
-
-    def update_link(self, m: "Terminal", n: "Terminal") -> None:
-        peers = self.sort_peers(m, n)
-        d = self.links[peers].get_distance()
-        link = self.links[peers]
-        data = {"weight": d, "distance_m": d, "propagation_delay_ms": link.get_propagation_delay_ms()}
-        self.satellites_graph.update([(m.carrier, n.carrier, data)])
-        self.terminal_graph.update([(m, n, data)])
 
     def reset_update_flag(self):
-        self.update_flag = 0
+        self.update_flag = False
         self.new_established_link_count = 0
         self.new_removed_link_count = 0
 
@@ -236,47 +152,31 @@ class LinkManager:
         self.routing_policy.update(self)
 
     def get_routing_table(self):
-        if self.routing_table is None:
+        if self.routing_table is None or self.update_flag:
             self.update_routing_table()
         return self.routing_table
 
     def route(self, u: "Platform", v: "Platform"):
         rt = self.get_routing_table()
-
         if u in rt and v in rt[u][0]:
             return rt[u][1][v]
         return None
 
     def init_cycle(self) -> None:
-        for peers in list(self.links.keys()):
-            if not peers[0].carrier.is_visible(peers[1].carrier):
-                self.remove_link(peers[0], peers[1])
+        for u, v in list(self.links):
+            if not u.is_visible(v):
+                self.remove_link(u, v)
             else:
-                self.update_link(peers[0], peers[1])
-
-        for peers in list(self.links_candidate.keys()):
-            if not peers[0].carrier.is_visible(peers[1].carrier):
-                self.remove_link(peers[0], peers[1])
-            else:
-                self.establish_link(self.links_candidate[peers])
+                self.update_link(u, v)
 
     def dump(self, tofile=None):
-        data = {}
-
-        data["links_candidate"] = []
-        for pair in self.links_candidate.keys():
-            data["links_candidate"].append(tuple(sorted((pair[0].id, pair[1].id))))
-
-        data["links"] = []
-        for pair in self.links.keys():
-            data["links"].append(tuple(sorted((pair[0].id, pair[1].id))))
-
+        data = {
+            "links": [tuple(sorted((u.id, v.id))) for u, v in self.links],
+            "update_flag": self.update_flag,
+            "new_established_link_count": self.new_established_link_count,
+            "new_removed_link_count": self.new_removed_link_count,
+        }
         if tofile is not None:
             with gzip.open(tofile, "wb") as f:
                 pickle.dump(data, f)
-
-        data["update_flag"] = self.update_flag
-        data["new_established_link_count"] = self.new_established_link_count
-        data["new_removed_link_count"] = self.new_removed_link_count
-
         return data

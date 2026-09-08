@@ -41,8 +41,8 @@ class Vobj:
             )
         elif isinstance(self.logger, RelationLogger):
             c = color.white
-            if isinstance(self.logger.reference.peers[0].carrier, Satellite) and isinstance(
-                self.logger.reference.peers[1].carrier, Satellite
+            if isinstance(self.logger.reference.peers[0], Satellite) and isinstance(
+                self.logger.reference.peers[1], Satellite
             ):
                 c = color.cyan
                 # if self.logger.reference.link_type == LinkType.INTRA_PLANE_LINK:
@@ -52,10 +52,10 @@ class Vobj:
                 # elif self.logger.reference.link_type == LinkType.INTER_LAYER_LINK:
                 #     c = color.yellow
             elif (
-                isinstance(self.logger.reference.peers[0].carrier, Satellite)
-                and isinstance(self.logger.reference.peers[1].carrier, GroundStation)
-                or isinstance(self.logger.reference.peers[1].carrier, Satellite)
-                and isinstance(self.logger.reference.peers[0].carrier, GroundStation)
+                isinstance(self.logger.reference.peers[0], Satellite)
+                and isinstance(self.logger.reference.peers[1], GroundStation)
+                or isinstance(self.logger.reference.peers[1], Satellite)
+                and isinstance(self.logger.reference.peers[0], GroundStation)
             ):
                 c = color.blue
 
@@ -94,11 +94,11 @@ class Vobj:
                     self.object.color = color.yellow
 
                 self.object.visible = True
-                if ts in self.logger.reference.peers[0].carrier.logger.logs:
-                    pos = self.logger.reference.peers[0].carrier.logger.logs[ts]
+                if ts in self.logger.reference.peers[0].logger.logs:
+                    pos = self.logger.reference.peers[0].logger.logs[ts]
                     self.object.modify(0, pos=vec(pos[1], pos[2], pos[0]))
-                if ts in self.logger.reference.peers[1].carrier.logger.logs:
-                    pos = self.logger.reference.peers[1].carrier.logger.logs[ts]
+                if ts in self.logger.reference.peers[1].logger.logs:
+                    pos = self.logger.reference.peers[1].logger.logs[ts]
                     self.object.modify(1, pos=vec(pos[1], pos[2], pos[0]))
 
                 if self.logger._highlight:

@@ -3,9 +3,8 @@ from skyfield.framelib import itrs
 from skyfield.sgp4lib import EarthSatellite
 from skyfield.toposlib import GeographicPosition
 from .utils import is_line_of_sight, is_line_of_sight_for_gs, distance, great_cycle_distance
-from .link import Link, LinkMode
+from .link import Link
 from .logger import ObjectLogger
-from .antenna import Antenna, Terminal, TerminalStatus
 from .dataset import Dataset
 from .coordinate import Coordinate
 import datetime
@@ -18,7 +17,7 @@ if TYPE_CHECKING:
 
 class Platform(metaclass=abc.ABCMeta):
     def __init__(
-        self, manager: "Manager", id: int, link_limit: dict[LinkMode, int] = {}, terminal_rotate_speed: int = 10
+        self, manager: "Manager", id: int, link_limit: int | None = None
     ) -> None:
         self.uuid = uuid.uuid4()
         self.id = id
@@ -26,32 +25,9 @@ class Platform(metaclass=abc.ABCMeta):
         self.manager = manager
         self.logger = ObjectLogger(self)
         self.links: dict["Platform", Link] = {}
-        self.link_terminals: dict[Link, Terminal] = {}
-
-        if isinstance(link_limit, int):
-            self.link_limit: dict[LinkMode, int] = {LinkMode.OPTICAL_MODE: link_limit}
-        elif isinstance(link_limit, dict):
-            self.link_limit: dict[LinkMode, int] = link_limit.copy()
-        else:
-            raise
-
-        self.terminals: dict[LinkMode, list[Terminal]] = {
-            LinkMode.OPTICAL_MODE: [
-                Terminal(self, LinkMode.OPTICAL_MODE, rotate_speed=terminal_rotate_speed, index=i)
-                for i in range(self.link_limit.get(LinkMode.OPTICAL_MODE, 0))
-            ],
-            LinkMode.RADIO_MODE: [
-                Terminal(
-                    self,
-                    LinkMode.RADIO_MODE,
-                    rotate_speed=-1,
-                    index=(self.link_limit.get(LinkMode.OPTICAL_MODE, 0) + i),
-                )
-                for i in range(self.link_limit.get(LinkMode.RADIO_MODE, 0))
-            ],
-        }
-
-        self.link_remain: dict[LinkMode, int] = self.link_limit.copy()
+        if link_limit is not None and (not isinstance(link_limit, int) or link_limit < 0):
+            raise ValueError("link_limit must be a non-negative integer or None")
+        self.link_limit = link_limit
 
     def __hash__(self):
         return hash(self.uuid)
@@ -112,19 +88,27 @@ class Platform(metaclass=abc.ABCMeta):
         sorted_peers = [x for _, x in sorted(zip(distances, peers), reverse=not ascending)]
         return sorted_peers
 
-    def get_link_limit(self, mode: LinkMode = LinkMode.OPTICAL_MODE) -> int:
-        return self.link_limit.get(mode, 0)
+    def get_link_limit(self) -> int | None:
+        """Maximum number of neighbors, or None for unlimited connections."""
+        return self.link_limit
 
-    def get_link_remain(self, mode: LinkMode = LinkMode.OPTICAL_MODE) -> int:
-        return self.link_remain.get(mode, 0)
+    def get_link_remain(self) -> int | None:
+        if self.link_limit is None:
+            return None
+        return max(0, self.link_limit - len(self.links))
+
+    def connect(self, peer: "Platform", **kwargs) -> bool:
+        """Connect directly to a node; repeated connections are idempotent."""
+        return self.manager.link_manager.add_link(self, peer, **kwargs)
+
+    def disconnect(self, peer: "Platform") -> bool:
+        return self.manager.link_manager.remove_link(self, peer)
 
     def tick(self, step: float = 1) -> None:
-        for lg in self.terminals.values():
-            for g in lg:
-                g.tick(step)
+        """Hook for subclasses that advance node state each simulation step."""
 
     def is_connected(self, peer: "Platform") -> bool:
-        return self.manager.link_manager.exist_link_between_platforms(self, peer)
+        return self.manager.link_manager.exist_link(self, peer)
 
     def log(self):
         self.logger.record(self.manager.scenario.timer.get_time(), self.get_position(Coordinate.ECEF))
@@ -132,14 +116,9 @@ class Platform(metaclass=abc.ABCMeta):
 
 class GroundStation(Platform, metaclass=abc.ABCMeta):
     def __init__(
-        self, manager: "Manager", id: int, link_limit: int = None, TXAntennaModel=None, RXAntennaModel=None
+        self, manager: "Manager", id: int, link_limit: int = None
     ) -> None:
-        if link_limit is None:
-            link_limit = len(manager.get_satellites())
         super().__init__(manager, 100000 + id, link_limit)
-        from .antenna import Antenna
-
-        self.antenna = Antenna(self, TXAntennaModel, RXAntennaModel)
 
 
 class Wgs84GroundStation(GroundStation):
@@ -150,10 +129,8 @@ class Wgs84GroundStation(GroundStation):
         pos: GeographicPosition,
         name: str = "",
         link_limit: int = None,
-        TXAntennaModel=None,
-        RXAntennaModel=None,
     ) -> None:
-        super().__init__(manager, id, link_limit, TXAntennaModel, RXAntennaModel)
+        super().__init__(manager, id, link_limit)
         self.name = name
         self.instance = pos
 
@@ -175,14 +152,12 @@ class PrecomputedGroundStation(GroundStation):
         dataset: Dataset,
         dataset_id: int,
         link_limit: int = None,
-        TXAntennaModel=None,
-        RXAntennaModel=None,
     ) -> None:
         self.dataset = dataset
         self.dataset_id = dataset_id
         self.name = f"gs_{id}"
 
-        super().__init__(manager, id, link_limit, TXAntennaModel, RXAntennaModel)
+        super().__init__(manager, id, link_limit)
 
     def get_name(self) -> str:
         return self.name
@@ -197,31 +172,15 @@ class Satellite(Platform, metaclass=abc.ABCMeta):
         manager: "Manager",
         layer: int = 0,
         link_limit: int = 4,
-        terminal_rotate_speed: int = 10,
-        TXAntennaModel=None,
-        RXAntennaModel=None,
     ) -> None:
         manager.satellites.append(self)
         id = len(manager.satellites) - 1
 
-        super().__init__(manager, id, link_limit, terminal_rotate_speed)
+        super().__init__(manager, id, link_limit)
         self.layer: int = layer
-
-        self.antennas = {}
-        self.antennas["default"] = Antenna(self, TXAntennaModel, RXAntennaModel)
 
     def get_layer(self) -> int:
         return self.layer
-
-    def add_antenna(self, name, antenna: Antenna) -> bool:
-        if name in self.antennas:
-            if antenna == self.antennas[name]:
-                return True
-            else:
-                raise
-
-        self.antennas[name] = antenna
-        return True
 
 
 class Sgp4Satellite(Satellite):
@@ -231,13 +190,10 @@ class Sgp4Satellite(Satellite):
         sat: EarthSatellite,
         layer: int = 0,
         link_limit: int = 4,
-        terminal_rotate_speed: int = 10,
-        TXAntennaModel=None,
-        RXAntennaModel=None,
     ) -> None:
         self.instance = sat
 
-        super().__init__(manager, layer, link_limit, terminal_rotate_speed, TXAntennaModel, RXAntennaModel)
+        super().__init__(manager, layer, link_limit)
 
     def get_name(self) -> str:
         return self.instance.name
@@ -257,14 +213,11 @@ class PrecomputedSatellite(Satellite):
         dataset_id: int,
         layer: int = 0,
         link_limit: int = 4,
-        terminal_rotate_speed: int = 10,
-        TXAntennaModel=None,
-        RXAntennaModel=None,
     ) -> None:
         self.dataset = dataset
         self.dataset_id = dataset_id
 
-        super().__init__(manager, layer, link_limit, terminal_rotate_speed, TXAntennaModel, RXAntennaModel)
+        super().__init__(manager, layer, link_limit)
         self.name = f"sat_{self.id}"
 
     def get_name(self) -> str:
