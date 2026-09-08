@@ -132,8 +132,10 @@ class Platform(metaclass=abc.ABCMeta):
 
 class GroundStation(Platform, metaclass=abc.ABCMeta):
     def __init__(
-        self, manager: "Manager", id: int, link_limit: int = 0, TXAntennaModel=None, RXAntennaModel=None
+        self, manager: "Manager", id: int, link_limit: int = None, TXAntennaModel=None, RXAntennaModel=None
     ) -> None:
+        if link_limit is None:
+            link_limit = len(manager.get_satellites())
         super().__init__(manager, 100000 + id, link_limit)
         from .antenna import Antenna
 
@@ -147,7 +149,7 @@ class Wgs84GroundStation(GroundStation):
         id: int,
         pos: GeographicPosition,
         name: str = "",
-        link_limit: int = 0,
+        link_limit: int = None,
         TXAntennaModel=None,
         RXAntennaModel=None,
     ) -> None:
@@ -172,7 +174,7 @@ class PrecomputedGroundStation(GroundStation):
         id: int,
         dataset: Dataset,
         dataset_id: int,
-        link_limit: int = 0,
+        link_limit: int = None,
         TXAntennaModel=None,
         RXAntennaModel=None,
     ) -> None:
@@ -194,7 +196,7 @@ class Satellite(Platform, metaclass=abc.ABCMeta):
         self,
         manager: "Manager",
         layer: int = 0,
-        link_limit: int = 0,
+        link_limit: int = 4,
         terminal_rotate_speed: int = 10,
         TXAntennaModel=None,
         RXAntennaModel=None,
@@ -228,7 +230,7 @@ class Sgp4Satellite(Satellite):
         manager: "Manager",
         sat: EarthSatellite,
         layer: int = 0,
-        link_limit: int = 0,
+        link_limit: int = 4,
         terminal_rotate_speed: int = 10,
         TXAntennaModel=None,
         RXAntennaModel=None,
@@ -254,7 +256,7 @@ class PrecomputedSatellite(Satellite):
         dataset: Dataset,
         dataset_id: int,
         layer: int = 0,
-        link_limit: int = 0,
+        link_limit: int = 4,
         terminal_rotate_speed: int = 10,
         TXAntennaModel=None,
         RXAntennaModel=None,
