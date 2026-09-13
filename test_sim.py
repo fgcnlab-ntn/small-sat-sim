@@ -2,7 +2,6 @@ import datetime
 from sim.simulation import Scenario
 from sim.manager import Manager
 from sim.constellations import Constellation
-from sim.link import LinkType
 
 start = datetime.datetime(2026, 12, 1, 0, 0, 0, tzinfo=datetime.timezone.utc)
 stop = datetime.datetime(2026, 12, 2, 0, 0, 0, tzinfo=datetime.timezone.utc)
@@ -30,4 +29,4 @@ for t in scenario.timer:
 
     # 每個時間步只維持目前可見的 gs0-satellite feeder links。
     for satellite in manager.get_satellites():
-        gs0.connect(satellite, link_type=LinkType.FEEDER_LINK)
+        gs0.connect(satellite)

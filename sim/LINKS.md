@@ -20,7 +20,7 @@ a.disconnect(b)
   不再有各模式獨立保留的連線配額。
 - `LinkManager.init_cycle()` 依節點可見性移除失效連線並更新距離與傳播延遲；
   建立新連線由呼叫端決定。
-- `Link` 保留用途分類、頻寬、傳播延遲、排隊延遲與丟包率。
+- `Link` 保留頻寬、傳播延遲、排隊延遲與丟包率。
   未指定傳播延遲時，以節點距離除以光速計算。
 - `LinkManager.satellites_graph` 是包含衛星與地面站的節點圖，供路由及
   `NetworkModel.from_link_manager()` 使用。

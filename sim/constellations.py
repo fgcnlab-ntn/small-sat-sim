@@ -1,7 +1,6 @@
 from typing import TYPE_CHECKING
 from typing_extensions import Self
 from .platforms import Satellite, Sgp4Satellite, PrecomputedSatellite
-from .link import LinkType
 from .dataset import build_dataset
 from sgp4.api import Satrec, WGS72
 from skyfield.api import load
@@ -140,11 +139,11 @@ class WalkerDelta(Constellation):
             for i in range(satellitesPerPlane):
                 if i == satellitesPerPlane - 1:
                     self.satellites[plane * satellitesPerPlane + i].connect(
-                        self.satellites[plane * satellitesPerPlane], link_type=LinkType.INTRA_PLANE_LINK
+                        self.satellites[plane * satellitesPerPlane]
                     )
                 else:
                     self.satellites[plane * satellitesPerPlane + i].connect(
-                        self.satellites[plane * satellitesPerPlane + i + 1], link_type=LinkType.INTRA_PLANE_LINK
+                        self.satellites[plane * satellitesPerPlane + i + 1]
                     )
 
         # inter-plane isl
@@ -153,13 +152,13 @@ class WalkerDelta(Constellation):
                 if plane == self.geometryPlanes - 1:
                     if i == satellitesPerPlane - 1:
                         self.satellites[plane * satellitesPerPlane + i].connect(
-                            self.satellites[0], link_type=LinkType.INTER_PLANE_LINK
+                            self.satellites[0]
                         )
                     else:
                         self.satellites[plane * satellitesPerPlane + i].connect(
-                            self.satellites[i + 1], link_type=LinkType.INTER_PLANE_LINK
+                            self.satellites[i + 1]
                         )
                 else:
                     self.satellites[plane * satellitesPerPlane + i].connect(
-                        self.satellites[(plane + 1) * satellitesPerPlane + i], link_type=LinkType.INTER_PLANE_LINK
+                        self.satellites[(plane + 1) * satellitesPerPlane + i]
                     )

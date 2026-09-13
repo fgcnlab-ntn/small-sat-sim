@@ -2,7 +2,6 @@ from typing import TYPE_CHECKING
 import vpython as vp
 from .platforms import *
 from .logger import *
-from .link import LinkType
 from vpython import color, vec
 import numpy as np
 import datetime
@@ -45,12 +44,6 @@ class Vobj:
                 self.logger.reference.peers[1], Satellite
             ):
                 c = color.cyan
-                # if self.logger.reference.link_type == LinkType.INTRA_PLANE_LINK:
-                #     c = color.orange
-                # elif self.logger.reference.link_type == LinkType.INTER_PLANE_LINK:
-                #     c = color.magenta
-                # elif self.logger.reference.link_type == LinkType.INTER_LAYER_LINK:
-                #     c = color.yellow
             elif (
                 isinstance(self.logger.reference.peers[0], Satellite)
                 and isinstance(self.logger.reference.peers[1], GroundStation)
