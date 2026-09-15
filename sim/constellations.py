@@ -1,7 +1,9 @@
 from typing import TYPE_CHECKING
+from io import BytesIO
 from typing_extensions import Self
 from .platforms import Satellite, Sgp4Satellite, PrecomputedSatellite
 from .dataset import build_dataset
+from .utils import generate_tle
 from sgp4.api import Satrec, WGS72
 from skyfield.api import load
 from skyfield.iokit import parse_tle_file
@@ -64,8 +66,11 @@ class Constellation:
         return self
 
     def load_from_tle(self, file: str, **kwargs) -> Self:
-        with load.open(file) as f:
-            sats = list(parse_tle_file(f, self.manager.scenario.timer.ts))
+        """Generate TLEs from a constellation config at the simulation start time."""
+        timer = self.manager.scenario.timer
+        tle = generate_tle(file, epoch=timer.start)
+        with BytesIO(tle.encode("ascii")) as f:
+            sats = list(parse_tle_file(f, timer.ts))
         self.load_earth_satellite(sats, **kwargs)
         self.manager.add_constellation(self)
         return self

@@ -2,6 +2,81 @@ import numpy as np
 import numpy.typing as npt
 from satvis import visibility_func
 import random
+import configparser
+from datetime import datetime, timezone
+from pathlib import Path
+from sgp4.api import Satrec, WGS72
+from sgp4.earth_gravity import wgs72
+from sgp4.exporter import export_tle
+
+
+def generate_tle(
+    file: str | Path,
+    epoch: datetime | None = None,
+    *,
+    output_file: str | Path | None = None,
+) -> str:
+    """Read a [constellation] config and return TLEs, optionally saving them."""
+    if output_file is not None and Path(output_file).resolve() == Path(file).resolve():
+        raise ValueError("output_file must differ from the input configuration file")
+    parser = configparser.ConfigParser()
+    with Path(file).open(encoding="utf-8") as config_file:
+        parser.read_file(config_file)
+    num_orbits = parser.getint("constellation", "rings")
+    satellites_per_orbit = parser.getint("constellation", "routers")
+    altitude = parser.getfloat("constellation", "orbit_altitude_km")
+    inclination = parser.getfloat("constellation", "inclination")
+    for name, value in (
+        ("num_orbits", num_orbits),
+        ("satellites_per_orbit", satellites_per_orbit),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer")
+    if num_orbits * satellites_per_orbit > 99999:
+        raise ValueError("total satellite count must not exceed 99999 for numeric TLE IDs")
+    if not np.isfinite(altitude) or altitude <= 0:
+        raise ValueError("altitude must be a finite positive value in km")
+    if not np.isfinite(inclination) or not 0 <= inclination <= 180:
+        raise ValueError("inclination must be between 0 and 180 degrees")
+
+    if epoch is None:
+        epoch = datetime.now(timezone.utc)
+    if epoch.tzinfo is None or epoch.utcoffset() is None:
+        raise ValueError("epoch must be timezone-aware")
+    epoch = epoch.astimezone(timezone.utc)
+    if not 1957 <= epoch.year <= 2056:
+        raise ValueError("epoch year must be between 1957 and 2056 for TLE format")
+    epoch_days = (epoch - datetime(1949, 12, 31, tzinfo=timezone.utc)).total_seconds() / 86400.0
+
+    radius_km = wgs72.radiusearthkm + altitude
+    mean_motion = 60.0 * np.sqrt(wgs72.mu / radius_km**3)  # radians/minute
+    lines = []
+    for plane in range(num_orbits):
+        for slot in range(satellites_per_orbit):
+            satnum = plane * satellites_per_orbit + slot + 1
+            sat = Satrec()
+            sat.sgp4init(
+                WGS72,
+                "i",
+                satnum,
+                epoch_days,
+                0.0,
+                0.0,
+                0.0,  # drag and mean motion derivatives
+                0.0,
+                0.0,  # eccentricity and argument of perigee
+                np.deg2rad(inclination),
+                2 * np.pi * slot / satellites_per_orbit,
+                mean_motion,
+                2 * np.pi * plane / num_orbits,
+            )
+            line1, line2 = export_tle(sat)
+            lines.extend((f"SAT-{satnum:05d}", line1, line2))
+
+    tle = "\n".join(lines) + "\n"
+    if output_file is not None:
+        Path(output_file).write_text(tle, encoding="ascii")
+    return tle
 
 
 def isLOS(a, b, extra_height):
