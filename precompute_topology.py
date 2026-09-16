@@ -13,8 +13,8 @@ from sim.constellations import Constellation
 
 ROOT = Path(__file__).resolve().parent
 start = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)
-stop = datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc)
-step = 60
+stop = start + datetime.timedelta(hours=2)
+step = 1
 TLE_PATH = ROOT / "output" / "satellites.tle"
 SNAPSHOT_PATH = ROOT / "output" / "snapshots.csv"
 
@@ -31,7 +31,7 @@ def create_precompute_scene(tle_file=TLE_PATH, *, start=start, stop=stop, step=s
         str(ROOT / "data" / "gs_node.csv"),
         platnum=8,
         start=start,
-        step=step,
+        step=60,
         link_limit=40,
     )
     topology = manager.link_manager.satellites_graph
