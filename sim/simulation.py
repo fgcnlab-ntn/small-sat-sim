@@ -2,7 +2,7 @@ from skyfield.api import load
 from .manager import *
 from .constellations import *
 from .platforms import *
-from .visualizer import Visualizer
+# from .visualizer import Visualizer
 import datetime
 
 
