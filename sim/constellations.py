@@ -87,6 +87,16 @@ class Constellation:
 
         return self
 
+    def load_from_tle_file(self, file: str, **kwargs) -> Self:
+        """Read an existing TLE file without generating or modifying orbital data."""
+        with open(file, "rb") as stream:
+            sats = list(parse_tle_file(stream, self.manager.scenario.timer.ts))
+        if not sats:
+            raise ValueError(f"No satellites found in TLE file: {file}")
+        self.load_earth_satellite(sats, **kwargs)
+        self.manager.add_constellation(self)
+        return self
+
     def get_satellites(self) -> list[Satellite]:
         return self.satellites
 

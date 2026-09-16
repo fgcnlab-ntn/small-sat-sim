@@ -198,6 +198,26 @@ class LinkManager:
         self.new_removed_link_count += 1
         return True
 
+    def apply_snapshot(self, edges) -> None:
+        """Apply trusted precomputed (u, v, attributes) edges without geometry calls."""
+        desired = {self.sort_peers(u, v): data for u, v, data in edges}
+        for u, v in list(self.links):
+            if self.sort_peers(u, v) not in desired:
+                self.remove_link(u, v)
+        for (u, v), data in desired.items():
+            link = self.get_link(u, v)
+            if link is None:
+                link = Link(self.manager.scenario, (u, v),
+                            propagation_delay_ms=data["propagation_delay_ms"])
+                self.links[link.peers] = link
+                u.links[v] = v.links[u] = link
+                self.loggers.append(link.logger)
+                self.new_established_link_count += 1
+            for name in ("bandwidth_bps", "propagation_delay_ms", "queue_delay_ms", "loss_rate"):
+                setattr(link, name, data[name])
+            self.satellites_graph.add_edge(u, v, weight=data["distance_m"], **data)
+        self.update_flag = True
+
     def update_link(self, u: "Platform", v: "Platform") -> None:
         data = self._edge_data(self.links[self.sort_peers(u, v)])
         if self.satellites_graph[u][v] != data:

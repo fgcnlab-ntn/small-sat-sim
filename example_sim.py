@@ -12,8 +12,8 @@ manager = Manager(scenario, name="DefaultManager")
 scenario.add_manager(manager)
 
 const = Constellation(manager)
-# sat_node.csv 包含 40 顆衛星，每 60 秒一筆時間快照。
-const.load_from_csv("data/sat_node.csv", satnum=40, start=start, step=step)
+# 依 config.ini 的星座設定，以模擬開始時間產生 TLE 並載入衛星。
+const.load_from_tle("config.ini")
 ground_stations = manager.load_gs_from_csv(
     "data/gs_node.csv",
     platnum=8,
