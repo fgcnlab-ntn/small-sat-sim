@@ -106,9 +106,9 @@ class CSVDataset(Dataset):
                 )
             )
         else:
-            self.eci_dict = dict(zip(zip(df["time"], df[identifier]), zip(zip(df["x_eci"], df["y_eci"], df["z_eci"]))))
+            self.eci_dict = dict(zip(zip(df["time"], df[identifier]), zip(df["x_eci"], df["y_eci"], df["z_eci"])))
             self.ecef_dict = dict(
-                zip(zip(df["time"], df[identifier]), zip(zip(df["x_ecef"], df["y_ecef"], df["z_ecef"])))
+                zip(zip(df["time"], df[identifier]), zip(df["x_ecef"], df["y_ecef"], df["z_ecef"]))
             )
 
         self.df = df
@@ -118,13 +118,13 @@ class CSVDataset(Dataset):
         t = int(diff.total_seconds() / self.step)
         key = (t, id)
         if coordinate is Coordinate.ECI and key in self.eci_dict:
-            coord = self.eci_dict[key][0]
+            coord = self.eci_dict[key]
         elif coordinate is Coordinate.ECEF and key in self.ecef_dict:
-            coord = self.ecef_dict[key][0]
+            coord = self.ecef_dict[key]
         else:
             raise ValueError(f"{key} not in {coordinate} dataset")
 
-        return np.asarray(coord)
+        return np.asarray(coord[0] if "vx_eci" in self.df.columns else coord)
 
     def get_velocity(self, id, time: datetime.datetime, coordinate: Coordinate = Coordinate.ECI):
         diff = time - self.start
@@ -194,8 +194,8 @@ class FolderDataset(Dataset):
                     )
                 )
             else:
-                eci_dict = dict(zip(df[identifier], zip(zip(df["x_eci"], df["y_eci"], df["z_eci"]))))
-                ecef_dict = dict(zip(df[identifier], zip(zip(df["x_ecef"], df["y_ecef"], df["z_ecef"]))))
+                eci_dict = dict(zip(df[identifier], zip(df["x_eci"], df["y_eci"], df["z_eci"])))
+                ecef_dict = dict(zip(df[identifier], zip(df["x_ecef"], df["y_ecef"], df["z_ecef"])))
 
             self.df[t] = df
             self.eci_dict[t] = eci_dict
@@ -220,13 +220,13 @@ class FolderDataset(Dataset):
         self.load_df(t)
 
         if coordinate is Coordinate.ECI and t in self.eci_dict:
-            coord = self.eci_dict[t][id][0]
+            coord = self.eci_dict[t][id]
         elif coordinate is Coordinate.ECEF and t in self.ecef_dict:
-            coord = self.ecef_dict[t][id][0]
+            coord = self.ecef_dict[t][id]
         else:
             raise ValueError(f"{key} not in {coordinate} dataset")
 
-        return np.asarray(coord)
+        return np.asarray(coord[0] if "vx_eci" in self.df[t].columns else coord)
 
     def get_velocity(self, id, time: datetime.datetime, coordinate: Coordinate = Coordinate.ECI):
         diff = time - self.start
