@@ -2,7 +2,7 @@
   "satellite_csv": "data/sat_node.csv",
   "ground_station_csv": "data/gs_node.csv",
   "output_dir": "output/gsfc",
-  "duration_seconds": 7200,
+  "duration_seconds": 1200,
   "max_isl": 4,
   "earth_radius_m": 6378000,
   "visibility_clearance_m": 80000,

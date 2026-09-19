@@ -105,8 +105,12 @@ def plot_results(output, flow_rows, overall_rows, events, flows, plot_sfc_id=0):
     output = Path(output)
     plt = _pyplot(output)
     plot_selected_sfc(output, flow_rows, plot_sfc_id)
+    flow_rows = [row for row in flow_rows if row["time_min"] <= 20]
+    overall_rows = [row for row in overall_rows if row["time_min"] <= 20]
 
     def save(fig, name):
+        for axis in fig.axes:
+            axis.set_xlim(0, 20)
         fig.savefig(output / f"{name}.png", dpi=180)
         fig.savefig(output / f"{name}.svg")
         plt.close(fig)
@@ -114,7 +118,8 @@ def plot_results(output, flow_rows, overall_rows, events, flows, plot_sfc_id=0):
     fig, axes = plt.subplots(len(flows), 1, figsize=(13, 2 * len(flows)), sharex=True, squeeze=False)
     for axis, flow in zip(axes[:, 0], flows):
         rows = [row for row in flow_rows if row["sfc_id"] == flow]
-        axis.plot([r["time_min"] for r in rows], [r["mean_delay_ms"] for r in rows], linewidth=0.7)
+        axis.plot([r["time_min"] for r in rows], [r["mean_delay_ms"] for r in rows], linewidth=1.2, marker="o", markersize=7,
+                  markerfacecolor="none", markeredgewidth=1.8)
         axis.set_ylabel(f"SFC {flow}\nDelay (ms)")
         axis.grid(alpha=0.25)
     axes[0, 0].set_title("SFC E2E delay: successful packets, grouped by generation window\nGaps indicate no successful packets")
@@ -124,8 +129,9 @@ def plot_results(output, flow_rows, overall_rows, events, flows, plot_sfc_id=0):
 
     time = [r["time_min"] for r in overall_rows]
     fig, axes = plt.subplots(2, 1, figsize=(13, 7), sharex=True)
-    for name, label in [("mean_delay_ms", "Mean"), ("p95_delay_ms", "P95")]:
-        axes[0].plot(time, [r[name] for r in overall_rows], linewidth=0.8, label=label)
+    axes[0].plot(time, [r["mean_delay_ms"] for r in overall_rows], linewidth=1.5,
+                 marker="o", markersize=8, markerfacecolor="none", markeredgewidth=2,
+                 label="Mean")
     axes[0].set_ylabel("E2E delay (ms)")
     axes[0].legend()
     axes[0].set_title("All SFCs: successful-packet delay and delivery ratio")
@@ -149,7 +155,8 @@ def plot_results(output, flow_rows, overall_rows, events, flows, plot_sfc_id=0):
     axes[0].set_yticks(flows)
     axes[0].legend(loc="upper right", fontsize=8)
     axes[0].set_title("VNF migration events and successful-packet queueing delay")
-    axes[1].plot(time, [r["mean_queue_ms"] for r in overall_rows], linewidth=0.8)
+    axes[1].plot(time, [r["mean_queue_ms"] for r in overall_rows], linewidth=1.2,
+                 marker="o", markersize=7, markerfacecolor="none", markeredgewidth=1.8)
     axes[1].set_ylabel("Mean queueing (ms)")
     axes[1].set_xlabel("Timeline (min)")
     for axis in axes:
@@ -209,17 +216,19 @@ def selected_sfc_rows(rows, sfc_id):
 
 def selected_sfc_figure(output, flow_rows, sfc_id=0):
     """Return a figure for testing or export; each marker is a full window mean."""
-    rows = selected_sfc_rows(flow_rows, sfc_id)
+    rows = [row for row in selected_sfc_rows(flow_rows, sfc_id) if row["time_min"] <= 20]
+    if not rows:
+        raise ValueError("No complete statistics windows within the first 20 minutes")
     plt = _pyplot(Path(output))
-    from matplotlib.ticker import AutoMinorLocator, MaxNLocator
+    from matplotlib.ticker import AutoMinorLocator, MultipleLocator
 
     fig, axis = plt.subplots(figsize=(10, 7))
     axis.plot([r["time_min"] for r in rows], [r["mean_delay_ms"] for r in rows],
               color="tab:blue", linestyle="--", marker="o", markerfacecolor="none",
-              markeredgewidth=1.4, markersize=5, linewidth=1.5, label="GSFC")
+              markeredgewidth=2, markersize=8, linewidth=1.5, label="GSFC")
     axis.set(xlabel="Timeline (min)", ylabel="End-to-end traffic delay (ms)",
-             xlim=(0, rows[-1]["time_min"]))
-    axis.xaxis.set_major_locator(MaxNLocator(nbins=12))
+             xlim=(0, 20))
+    axis.xaxis.set_major_locator(MultipleLocator(1))
     axis.xaxis.set_minor_locator(AutoMinorLocator(2))
     axis.yaxis.set_minor_locator(AutoMinorLocator(2))
     axis.tick_params(which="both", direction="in", top=True, right=True)
