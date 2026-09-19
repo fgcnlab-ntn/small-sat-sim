@@ -1,22 +1,20 @@
+function gsRender(configFile)
+% Generate ground-station positions using the shared JSON configuration.
+% gsRender() or gsRender("path/to/scenario_config.json")
 tic
-
-startTime = datetime(2026,12,1,0,0,0);
-stopTime = datetime(2026,12,2,0,0,0);
-sampleTime = 60;
-
-inputFile = fullfile("gs_data", "gs.csv");
-outputDir = "data";
+if nargin == 0
+    config = loadScenarioConfig();
+else
+    config = loadScenarioConfig(configFile);
+end
+startTime = config.startTime;
+stopTime = config.stopTime;
+sampleTime = config.ground_station.sample_seconds;
+inputFile = config.ground_station.input_file;
+outputFile = config.ground_station.output_file;
+outputDir = fileparts(outputFile);
 if ~isfolder(outputDir)
     mkdir(outputDir);
-end
-outputFile = fullfile(outputDir, "gs_node.csv");
-
-if sampleTime <= 0
-    error("gsRender:InvalidSampleTime", "sampleTime must be greater than zero.");
-end
-
-if stopTime < startTime
-    error("gsRender:InvalidTimeRange", "stopTime must not be earlier than startTime.");
 end
 
 if ~isfile(inputFile)
@@ -78,3 +76,4 @@ end
 clear fileCleanup
 fprintf("Wrote ground-station coordinates to %s\n", outputFile);
 toc
+end

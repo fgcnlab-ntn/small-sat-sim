@@ -1,51 +1,23 @@
-function satRender(collection, altitude, total_sat, total_plane, inclination, phase, constellation_type, postfix, startTime, stopTime, sampleTime, enableViewer, fastMode)
-% collection: string of the satellite operator (for naming purpose)
-% altitude: integer of altitude in km
-% total_sat: integer of total satellite number
-% total_plane: integer of total orbit plane
-% inclination: integer of inclination in degree
-% phase: integer of phase in degree
-% constellation_type: 'WalkerDelta' or 'WalkerStar'
-% postfix: string (for naming purpose)
-% startTime: datetime of start time (e.g. datetime(2024,12,1,0,0,0))
-% stopTime: datetime object of stop time (e.g. datetime(2024,12,1,2,0,0))
-% sampleTime: integer of time step in second
-% enableViewer: logical flag to open satelliteScenarioViewer (default: false)
-% fastMode: logical flag to export only ECEF positions for faster runs (default: true)
-
+function satRender(configFile)
+% Generate satellite positions using the shared JSON configuration.
+% satRender() or satRender("path/to/scenario_config.json")
 if nargin == 0
-    collection = "4*10";
-    altitude = 550;
-    total_plane = 4;            % km
-    total_sat = 10 * total_plane;
-    inclination = 66;
-    phase = 0;
-
-    constellation_type = 'WalkerDelta';
-    postfix = '24hr';
-
-    startTime = datetime(2026,12,1,0,0,0);
-    stopTime = datetime(2026,12,2,0,0,0);
-    sampleTime = 60;
-    enableViewer = false;
-    fastMode = false;
+    config = loadScenarioConfig();
+else
+    config = loadScenarioConfig(configFile);
 end
-
-if nargin < 12
-    enableViewer = false;
-end
-
-if nargin < 13
-    fastMode = false;
-end
-
-if sampleTime <= 0
-    error('satRender:InvalidSampleTime', 'sampleTime must be greater than zero.');
-end
-
-if stopTime < startTime
-    error('satRender:InvalidTimeRange', 'stopTime must not be earlier than startTime.');
-end
+satConfig = config.satellite;
+startTime = config.startTime;
+stopTime = config.stopTime;
+sampleTime = satConfig.sample_seconds;
+altitude = satConfig.altitude_km;
+inclination = satConfig.inclination_deg;
+total_sat = satConfig.total_satellites;
+total_plane = satConfig.orbital_planes;
+phase = satConfig.phasing;
+constellation_type = satConfig.constellation_type;
+enableViewer = satConfig.enable_viewer;
+fastMode = satConfig.fast_mode;
 
 sc = satelliteScenario(startTime,stopTime,sampleTime);
 if enableViewer
@@ -54,23 +26,24 @@ end
 
 RE = 6371; % earth radius (km)
 
-% sat = satellite(sc,strcat(name,".tle"));
 if strcmp(constellation_type, 'WalkerDelta')
     sat = walkerDelta(sc, (RE + altitude) * 1000, inclination, total_sat, total_plane, phase, Name="Sat");
 elseif strcmp(constellation_type, 'WalkerStar')
     sat = walkerStar(sc, (RE + altitude) * 1000, inclination, total_sat, total_plane, phase, Name="Sat");
 end
 
-outputDir = "data";
+outputFile = satConfig.output_file;
+outputDir = fileparts(outputFile);
 if ~isfolder(outputDir)
     mkdir(outputDir);
 end
-outputFile = fullfile(outputDir, "sat_node.csv");
 
 fd = fopen(outputFile,'w');
 if fd == -1
     error('satRender:FileOpenFailed', 'Unable to open output file: %s', outputFile);
 end
+
+fileCleanup = onCleanup(@() fclose(fd));
 
 if fastMode
     fprintf(fd, "time_sec,node_id,x_ecef_m,y_ecef_m,z_ecef_m\n");
@@ -114,6 +87,6 @@ for t = startTime:seconds(sampleTime):stopTime
     fprintf(fd, lineFormat, writeBlock);
 end
 
-fclose(fd);
+clear fileCleanup
+fprintf("Wrote satellite coordinates to %s\n", outputFile);
 end
-% sat(i).orbitalElements
