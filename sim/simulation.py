@@ -2,6 +2,7 @@ from skyfield.api import load
 from .manager import *
 from .constellations import *
 from .platforms import *
+
 # from .visualizer import Visualizer
 import datetime
 
@@ -79,7 +80,3 @@ class Scenario:
                 plat.log()
 
             manager.link_manager.init_cycle()
-
-    def play(self) -> None:
-        v = Visualizer(self)
-        v.play()
