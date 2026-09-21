@@ -1,3 +1,4 @@
+from GSFC.models import Satellite as SatelliteCore
 from typing import TYPE_CHECKING
 from skyfield.framelib import itrs
 from skyfield.sgp4lib import EarthSatellite
@@ -166,7 +167,7 @@ class PrecomputedGroundStation(GroundStation):
         return self.dataset.get_position(self.dataset_id, self.manager.scenario.timer.get_time(), coordinate)
 
 
-class Satellite(Platform, metaclass=abc.ABCMeta):
+class Satellite(Platform, SatelliteCore, metaclass=abc.ABCMeta):
     def __init__(
         self,
         manager: "Manager",
@@ -177,6 +178,7 @@ class Satellite(Platform, metaclass=abc.ABCMeta):
         id = len(manager.satellites) - 1
 
         super().__init__(manager, id, link_limit)
+        SatelliteCore.__init__(self, sat_id=f"sat_{id}")
         self.layer: int = layer
 
     def get_layer(self) -> int:
