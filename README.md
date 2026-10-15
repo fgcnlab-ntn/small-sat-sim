@@ -20,3 +20,7 @@
 結果位於 [result/README.md](result/README.md)。
 仰角採 WGS84 當地水平面，跨門檻時間採線性插值；可見比例為持續時間除以觀測時長。
 這是幾何可見度，未考慮遮蔽物、天候及鏈路品質；兩小時結果不代表全天覆蓋。
+
+# TODO
+- 封包在 `platform` 間傳送的測量。總之就是缺少 layer-3 的測量
+- `link.py` 中，缺少考量不同 link type 間，transmission delay 的變因

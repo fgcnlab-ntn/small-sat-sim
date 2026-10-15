@@ -15,11 +15,12 @@ if TYPE_CHECKING:
 
 
 class Link:
+
     def __init__(
         self,
         scenario: "Scenario",
         peers: Iterable["Platform"],
-        bandwidth_bps: float = 100_000_000.0,
+        bandwidth_mbps: float = 100_000_000.0,
         propagation_delay_ms: float = None,
         queue_delay_ms: float = 0.0,
         loss_rate: float = 0.0,
@@ -29,9 +30,9 @@ class Link:
             raise ValueError("a link requires two distinct nodes")
         self.scenario = scenario
         self.peers = tuple(sorted(peers))
-        if bandwidth_bps <= 0 or queue_delay_ms < 0 or not 0 <= loss_rate <= 1:
+        if bandwidth_mbps <= 0 or queue_delay_ms < 0 or not 0 <= loss_rate <= 1:
             raise ValueError("invalid link performance properties")
-        self.bandwidth_bps = bandwidth_bps
+        self.bandwidth_mbps = bandwidth_mbps
         self.propagation_delay_ms = propagation_delay_ms
         self.queue_delay_ms = queue_delay_ms
         self.loss_rate = loss_rate
@@ -42,18 +43,13 @@ class Link:
     def get_distance(self) -> float:
         return distance(self.peers[0].get_position(), self.peers[1].get_position())
 
-    def get_propagation_delay_ms(self) -> float:
-        if self.propagation_delay_ms is not None:
-            return self.propagation_delay_ms
-        return self.get_distance() / 299_792_458.0 * 1000.0
-
     def transmission_delay_ms(self, payload_bytes: int) -> float:
         if payload_bytes < 0:
             raise ValueError("payload_bytes must be non-negative")
-        return payload_bytes * 8 / self.bandwidth_bps * 1000.0
+        return payload_bytes * 8 / self.bandwidth_mbps * 1000.0
 
     def latency_ms(self, payload_bytes: int) -> float:
-        return self.get_propagation_delay_ms() + self.transmission_delay_ms(payload_bytes) + self.queue_delay_ms
+        return self.propagation_delay_ms + self.transmission_delay_ms(payload_bytes) + self.queue_delay_ms
 
 
 class LinkManager:
@@ -95,12 +91,24 @@ class LinkManager:
         }
 
     def add_link(self, u: "Platform", v: "Platform", **kwargs) -> bool:
+        from .platforms import GroundStation, Satellite
+
         if u == v or u.manager is not self.manager or v.manager is not self.manager:
             return False
         if self.exist_link(u, v):
             return True
         if u.get_link_remain() == 0 or v.get_link_remain() == 0 or not u.is_visible(v):
             return False
+
+        if "bandwidth_mbps" not in kwargs:
+            if isinstance(u, GroundStation) and isinstance(v, Satellite):
+                kwargs["bandwidth_mbps"] = 10.0
+            elif isinstance(u, Satellite) and isinstance(v, GroundStation):
+                kwargs["bandwidth_mbps"] = 120.0
+            elif isinstance(u, GroundStation) and isinstance(v, GroundStation):
+                kwargs["bandwidth_mbps"] = 100.0
+            elif isinstance(u, Satellite) and isinstance(v, Satellite):
+                kwargs["bandwidth_mbps"] = 1000.0
 
         link = Link(self.manager.scenario, self.sort_peers(u, v), **kwargs)
         data = self._edge_data(link)
