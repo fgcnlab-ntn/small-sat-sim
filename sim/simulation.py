@@ -6,6 +6,9 @@ from .platforms import *
 # from .visualizer import Visualizer
 import datetime
 
+import simpy
+from .packets import PacketNetwork
+
 
 class Timer:
     ts = load.timescale()
@@ -61,22 +64,41 @@ class Scenario:
     def __init__(self, start: datetime.datetime, stop: datetime.datetime, step: int = 1) -> None:
         self.timer = Timer(start=start, stop=stop, step=step)
         self.managers: dict[str, Manager] = {}
+        self.env = simpy.Environment()
+        self.packet_networks: dict[str, PacketNetwork] = {}
+        self._run_started = False
 
-    def add_manager(self, manager: Manager) -> None:
+    def add_manager(self, manager: Manager, *, packet_options=None) -> None:
+        """Register a manager and its packet engine on the shared environment."""
+        if manager.scenario is not self:
+            raise ValueError("manager must belong to this scenario")
         if manager.name in self.managers:
-            if self.managers[manager.name] != manager:
-                raise f"Manager '{manager.name}' already exists."
+            if self.managers[manager.name] is not manager:
+                raise ValueError(f"Manager '{manager.name}' already exists")
             return
-
+        if self._run_started or self.env.now != 0 or self.timer.index != 0:
+            raise ValueError("cannot add managers after simulation starts")
+        options = dict(packet_options or {})
+        if options.keys() - {"queue_limit_packets", "seed", "hop_limit"}:
+            raise ValueError("unsupported packet options")
+        network = PacketNetwork(manager.link_manager, env=self.env, **options)
         self.managers[manager.name] = manager
+        self.packet_networks[manager.name] = network
+
+    def _init_manager_cycle(self, manager: Manager) -> None:
+        # Advance each node once even if it is registered in both collections.
+        nodes = dict.fromkeys([*manager.get_satellites(), *manager.get_platforms()])
+        for node in nodes:
+            node.tick(self.timer.step)
+            node.log()
+        manager.link_manager.init_cycle()
+        for platform in manager.get_platforms():
+            if isinstance(platform, GroundStation):
+                for satellite in manager.get_satellites():
+                    platform.connect(satellite)
 
     def init_cycle(self) -> None:
+        """Update geometry and links without advancing the packet environment."""
         for manager in self.managers.values():
-            for sat in manager.get_satellites():
-                sat.tick(self.timer.step)
-                sat.log()
-            for plat in manager.platforms.values():
-                plat.tick(self.timer.step)
-                plat.log()
+            self._init_manager_cycle(manager)
 
-            manager.link_manager.init_cycle()

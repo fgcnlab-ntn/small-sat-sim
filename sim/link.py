@@ -1,5 +1,4 @@
 from typing import TYPE_CHECKING, Iterable
-from copy import deepcopy
 import math
 from .logger import RelationLogger
 from .routing import *
@@ -20,7 +19,7 @@ class Link:
         self,
         scenario: "Scenario",
         peers: Iterable["Platform"],
-        bandwidth_mbps: float = 100_000_000.0,
+        bandwidth_mbps: float = 100.0,
         propagation_delay_ms: float = None,
         queue_delay_ms: float = 0.0,
         loss_rate: float = 0.0,
@@ -29,8 +28,12 @@ class Link:
         if len(peers) != 2 or peers[0] == peers[1]:
             raise ValueError("a link requires two distinct nodes")
         self.scenario = scenario
-        self.peers = tuple(sorted(peers))
-        if bandwidth_mbps <= 0 or queue_delay_ms < 0 or not 0 <= loss_rate <= 1:
+        self.peers = peers
+        if (not math.isfinite(bandwidth_mbps) or bandwidth_mbps <= 0
+                or not math.isfinite(queue_delay_ms) or queue_delay_ms < 0
+                or not math.isfinite(loss_rate) or not 0 <= loss_rate <= 1
+                or (propagation_delay_ms is not None and
+                    (not math.isfinite(propagation_delay_ms) or propagation_delay_ms < 0))):
             raise ValueError("invalid link performance properties")
         self.bandwidth_mbps = bandwidth_mbps
         self.propagation_delay_ms = propagation_delay_ms
@@ -40,44 +43,56 @@ class Link:
 
         self.logger = RelationLogger(self, self.scenario.timer.get_time())
 
+    @property
+    def bandwidth_bps(self) -> float:
+        return self.bandwidth_mbps * 1_000_000.0
+
+    @bandwidth_bps.setter
+    def bandwidth_bps(self, value: float) -> None:
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("bandwidth_bps must be finite and positive")
+        self.bandwidth_mbps = value / 1_000_000.0
+
+    def get_propagation_delay_ms(self) -> float:
+        if self.propagation_delay_ms is not None:
+            return self.propagation_delay_ms
+        return self.get_distance() / 299_792_458.0 * 1000.0
+
     def get_distance(self) -> float:
         return distance(self.peers[0].get_position(), self.peers[1].get_position())
 
     def transmission_delay_ms(self, payload_bytes: int) -> float:
         if payload_bytes < 0:
             raise ValueError("payload_bytes must be non-negative")
-        return payload_bytes * 8 / self.bandwidth_mbps * 1000.0
+        return payload_bytes * 8 / self.bandwidth_bps * 1000.0
 
     def latency_ms(self, payload_bytes: int) -> float:
-        return self.propagation_delay_ms + self.transmission_delay_ms(payload_bytes) + self.queue_delay_ms
+        return self.get_propagation_delay_ms() + self.transmission_delay_ms(payload_bytes) + self.queue_delay_ms
 
 
 class LinkManager:
-    """Manage one undirected link per pair of nodes."""
+    """Manage independent directed links between nodes."""
 
     def __init__(self, manager: "Manager", routing_policy: RoutingPolicy = None) -> None:
         self.manager = manager
         self.links: dict[tuple["Platform", "Platform"], Link] = {}
         self.loggers: list[RelationLogger] = []
         # Includes both satellites and ground stations.
-        self.satellites_graph: nx.Graph = nx.Graph()
+        self.satellites_graph: nx.DiGraph = nx.DiGraph()
         self.routing_policy = routing_policy if routing_policy is not None else DijkstraRoutingPolicy()
         self.routing_table: dict = None
         self.update_flag = True
         self.new_established_link_count = 0
         self.new_removed_link_count = 0
 
-    def sort_peers(self, u: "Platform", v: "Platform") -> tuple:
-        return (v, u) if u > v else (u, v)
-
     def exist_link(self, u: "Platform", v: "Platform") -> bool:
-        return self.sort_peers(u, v) in self.links
+        return (u, v) in self.links
 
     def exist_link_between_platforms(self, u: "Platform", v: "Platform") -> bool:
         return self.exist_link(u, v)
 
     def get_link(self, u: "Platform", v: "Platform") -> Link | None:
-        return self.links.get(self.sort_peers(u, v))
+        return self.links.get((u, v))
 
     def _edge_data(self, link: Link) -> dict:
         d = link.get_distance()
@@ -90,46 +105,73 @@ class LinkManager:
             "loss_rate": link.loss_rate,
         }
 
-    def add_link(self, u: "Platform", v: "Platform", **kwargs) -> bool:
-        from .platforms import GroundStation, Satellite
-
+    def _can_connect(self, u: "Platform", v: "Platform") -> bool:
         if u == v or u.manager is not self.manager or v.manager is not self.manager:
             return False
-        if self.exist_link(u, v):
-            return True
-        if u.get_link_remain() == 0 or v.get_link_remain() == 0 or not u.is_visible(v):
-            return False
+        for node, peer in ((u, v), (v, u)):
+            if peer not in node.links and peer not in node.incoming_links and node.get_link_remain() == 0:
+                return False
+        return u.is_visible(v)
 
+    def _prepare_link(self, u: "Platform", v: "Platform", kwargs: dict):
+        from .platforms import GroundStation, Satellite
+
+        kwargs = dict(kwargs)
         if "bandwidth_mbps" not in kwargs:
             if isinstance(u, GroundStation) and isinstance(v, Satellite):
                 kwargs["bandwidth_mbps"] = 10.0
             elif isinstance(u, Satellite) and isinstance(v, GroundStation):
                 kwargs["bandwidth_mbps"] = 120.0
-            elif isinstance(u, GroundStation) and isinstance(v, GroundStation):
-                kwargs["bandwidth_mbps"] = 100.0
             elif isinstance(u, Satellite) and isinstance(v, Satellite):
-                kwargs["bandwidth_mbps"] = 1000.0
+                kwargs["bandwidth_mbps"] = 10_000.0
+            else:
+                kwargs["bandwidth_mbps"] = 100.0
+        link = Link(self.manager.scenario, (u, v), **kwargs)
+        return link, self._edge_data(link)
 
-        link = Link(self.manager.scenario, self.sort_peers(u, v), **kwargs)
-        data = self._edge_data(link)
+    def _install_link(self, link: Link, data: dict) -> None:
+        u, v = link.peers
         self.links[link.peers] = link
         u.links[v] = link
-        v.links[u] = link
+        v.incoming_links[u] = link
         self.satellites_graph.add_edge(u, v, **data)
         self.loggers.append(link.logger)
         self.update_flag = True
         self.new_established_link_count += 1
+
+    def add_link(self, u: "Platform", v: "Platform", **kwargs) -> bool:
+        """Create only u -> v; existing links retain their parameters."""
+        if self.exist_link(u, v):
+            return True
+        if not self._can_connect(u, v):
+            return False
+        self._install_link(*self._prepare_link(u, v, kwargs))
+        return True
+
+    def connect_pair(self, u: "Platform", v: "Platform", reverse_kwargs=None, **kwargs) -> bool:
+        """Prepare both directions before committing either one."""
+        if self.exist_link(u, v) and self.exist_link(v, u):
+            return True
+        if not self._can_connect(u, v) or not v.is_visible(u):
+            return False
+        reverse = {**kwargs, **(reverse_kwargs if reverse_kwargs is not None else {})}
+        # Validate both parameter sets, including an already established direction.
+        forward_link = self._prepare_link(u, v, kwargs)
+        reverse_link = self._prepare_link(v, u, reverse)
+        for prepared in (forward_link, reverse_link):
+            if prepared[0].peers not in self.links:
+                self._install_link(*prepared)
         return True
 
     def remove_link(self, u: "Platform", v: "Platform") -> bool:
-        peers = self.sort_peers(u, v)
+        peers = (u, v)
         link = self.links.get(peers)
         if link is None:
             return False
         link.logger.end(self.manager.scenario.timer.get_time())
         del self.links[peers]
         del u.links[v]
-        del v.links[u]
+        del v.incoming_links[u]
         self.satellites_graph.remove_edge(u, v)
         self.update_flag = True
         self.new_removed_link_count += 1
@@ -137,16 +179,16 @@ class LinkManager:
 
     def apply_snapshot(self, edges) -> None:
         """Apply trusted precomputed (u, v, attributes) edges without geometry calls."""
-        desired = {self.sort_peers(u, v): data for u, v, data in edges}
+        desired = {(u, v): data for u, v, data in edges}
         for u, v in list(self.links):
-            if self.sort_peers(u, v) not in desired:
+            if (u, v) not in desired:
                 self.remove_link(u, v)
         for (u, v), data in desired.items():
             link = self.get_link(u, v)
             if link is None:
                 link = Link(self.manager.scenario, (u, v), propagation_delay_ms=data["propagation_delay_ms"])
                 self.links[link.peers] = link
-                u.links[v] = v.links[u] = link
+                u.links[v] = v.incoming_links[u] = link
                 self.loggers.append(link.logger)
                 self.new_established_link_count += 1
             for name in ("bandwidth_bps", "propagation_delay_ms", "queue_delay_ms", "loss_rate"):
@@ -155,7 +197,7 @@ class LinkManager:
         self.update_flag = True
 
     def update_link(self, u: "Platform", v: "Platform") -> None:
-        data = self._edge_data(self.links[self.sort_peers(u, v)])
+        data = self._edge_data(self.links[(u, v)])
         if self.satellites_graph[u][v] != data:
             self.satellites_graph[u][v].update(data)
             self.update_flag = True
@@ -180,6 +222,7 @@ class LinkManager:
         return None
 
     def init_cycle(self) -> None:
+        """Refresh existing links and remove those that are no longer visible."""
         for u, v in list(self.links):
             if not u.is_visible(v):
                 self.remove_link(u, v)
@@ -188,7 +231,7 @@ class LinkManager:
 
     def dump(self, tofile=None):
         data = {
-            "links": [tuple(sorted((u.id, v.id))) for u, v in self.links],
+            "links": [(u.id, v.id) for u, v in self.links],
             "update_flag": self.update_flag,
             "new_established_link_count": self.new_established_link_count,
             "new_removed_link_count": self.new_removed_link_count,

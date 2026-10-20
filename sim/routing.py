@@ -446,8 +446,8 @@ class StableRouteLocalRoutingPolicy(RoutingPolicy):
                         return trace(nhop, dst, path) + G.get_edge_data(src, nhop)["weight"]
 
                     if m in new_routing_table[n][2]:
-                        path = [m]
-                        dist = trace(m, n, path)
+                        path = [n]
+                        dist = trace(n, m, path)
                         new_routing_table[n][0][m] = dist
                         new_routing_table[n][1][m] = path
 

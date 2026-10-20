@@ -3,8 +3,9 @@ import json
 from sim.simulation import Scenario
 from sim.manager import Manager
 from sim.constellations import Constellation
+from tqdm import tqdm
 
-with open("scenario_config.json", encoding="utf-8") as config_file:
+with open("config.json", encoding="utf-8") as config_file:
     config = json.load(config_file)
 
 simulation_config = config["simulation"]
@@ -34,12 +35,9 @@ ground_stations = manager.load_gs_from_csv(
     step=ground_station_config["sample_seconds"],
 )
 
-gs0 = ground_stations[0]
-
-# 先跑幾步測試資料是否正常
-for t in scenario.timer:
+for i, t in enumerate(tqdm(scenario.timer)):
     scenario.init_cycle()
 
-    # 每個時間步只維持目前可見的 gs0-satellite feeder links。
-    for satellite in manager.get_satellites():
-        gs0.connect(satellite)
+    if i % 60 == 0:
+        # add peformance evaluation
+        pass

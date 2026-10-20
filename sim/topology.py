@@ -102,7 +102,7 @@ class Topology:
                 if row["record_type"] != "link":
                     raise ValueError("Invalid snapshot record type")
                 u, v = self.nodes[row["source"]], self.nodes[row["target"]]
-                key = frozenset((u, v))
+                key = (u, v)
                 if u == v or key in edges:
                     raise ValueError("Self-link or duplicate link in snapshot CSV")
                 data = {name: float(row[name]) for name in ATTRIBUTES}
@@ -148,7 +148,7 @@ class Topology:
                              "link_limit": node.link_limit})
 
     @staticmethod
-    def write_snapshot(writer: csv.DictWriter, now: datetime, graph: nx.Graph) -> None:
+    def write_snapshot(writer: csv.DictWriter, now: datetime, graph: nx.DiGraph) -> None:
         # A marker ensures that a snapshot with zero links can still be replayed.
         writer.writerow({"record_type": "snapshot", "timestamp": now.isoformat()})
         for u, v, data in graph.edges(data=True):

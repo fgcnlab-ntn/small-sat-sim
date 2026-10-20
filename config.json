@@ -14,7 +14,7 @@
     "sample_seconds": 1,
     "enable_viewer": false,
     "fast_mode": false,
-    "output_file": "data/sat_node.csv"
+    "output_file": "data/sample_data/sat_node.csv"
   },
   "link": {
     "bandwidth_bps": 100000000,
@@ -25,6 +25,6 @@
   "ground_station": {
     "sample_seconds": 1,
     "input_file": "gs_data/gs.csv",
-    "output_file": "data/gs_node.csv"
+    "output_file": "data/sample_data/sat_node.csv"
   }
 }

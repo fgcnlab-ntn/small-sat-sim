@@ -22,7 +22,8 @@ class Platform(metaclass=abc.ABCMeta):
 
         self.manager = manager
         self.logger = ObjectLogger(self)
-        self.links: dict["Platform", Link] = {}
+        self.links: dict["Platform", Link] = {}  # Outgoing links.
+        self.incoming_links: dict["Platform", Link] = {}
         if link_limit is not None and (not isinstance(link_limit, int) or link_limit < 0):
             raise ValueError("link_limit must be a non-negative integer or None")
         self.link_limit = link_limit
@@ -93,14 +94,17 @@ class Platform(metaclass=abc.ABCMeta):
     def get_link_remain(self) -> int | None:
         if self.link_limit is None:
             return None
-        return max(0, self.link_limit - len(self.links))
+        return max(0, self.link_limit - len(self.links.keys() | self.incoming_links.keys()))
 
-    def connect(self, peer: "Platform", **kwargs) -> bool:
-        """Connect directly to a node; repeated connections are idempotent."""
-        return self.manager.link_manager.add_link(self, peer, **kwargs)
+    def connect(self, peer: "Platform", reverse_kwargs=None, **kwargs) -> bool:
+        """Create independent links in both directions; preserve existing links."""
+        return self.manager.link_manager.connect_pair(self, peer, reverse_kwargs=reverse_kwargs, **kwargs)
 
     def disconnect(self, peer: "Platform") -> bool:
-        return self.manager.link_manager.remove_link(self, peer)
+        manager = self.manager.link_manager
+        forward = manager.remove_link(self, peer)
+        reverse = manager.remove_link(peer, self)
+        return forward or reverse
 
     def tick(self, step: float = 1) -> None:
         """Hook for subclasses that advance node state each simulation step."""
