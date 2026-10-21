@@ -127,3 +127,15 @@ with Topology("output/topology.csv") as topology:
 # TODO
 - add performance evaluation in `example_sim.py`
 - add processing time
+- considering difference between mobile device and ground station
+- considering scenario of space datacenter
+
+## 參數
+- Packet bandwdth
+- Rule for packet queuning (FIFO)
+- Delay
+  - Transmission
+  - Propagation
+  - Processing
+- Routing
+  - Dijkestra
