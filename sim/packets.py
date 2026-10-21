@@ -69,19 +69,17 @@ class _DirectedPort(Port):
         self.data = dict(data)
         self.active = True
         self.resident = {}
-        super().__init__(network.env, rate=data['bandwidth_bps'],
-                         qlimit=network.queue_limit_packets)
+        super().__init__(network.env, rate=data["bandwidth_bps"], qlimit=network.queue_limit_packets)
 
     def put(self, packet):
         if not self.active:
-            self.network._drop(packet, 'link_down')
+            self.network._drop(packet, "link_down")
             return
-        packet.result.hops.append(HopResult(
-            self.u.get_name(), self.v.get_name(), self.env.now))
+        packet.result.hops.append(HopResult(self.u.get_name(), self.v.get_name(), self.env.now))
         before = self.packets_dropped
         event = super().put(packet)
         if self.packets_dropped != before:
-            self.network._drop(packet, 'queue_full')
+            self.network._drop(packet, "queue_full")
         else:
             self.resident[packet.packet_id] = packet
         return event
@@ -93,25 +91,25 @@ class _DirectedPort(Port):
                 hop = packet.result.hops[-1]
                 hop.started_at_s = self.env.now
                 data = dict(self.data)
-                hop.transmission_s = packet.size * 8 / data['bandwidth_bps']
-                hop.propagation_s = data['propagation_delay_ms'] / 1000
-                hop.fixed_delay_s = data['queue_delay_ms'] / 1000
+                hop.transmission_s = packet.size * 8 / data["bandwidth_bps"]
+                hop.propagation_s = data["propagation_delay_ms"] / 1000
+                hop.fixed_delay_s = data["queue_delay_ms"] / 1000
                 self.busy, self.busy_packet_size = 1, packet.size
                 yield self.env.timeout(hop.transmission_s)
                 self.busy, self.busy_packet_size = 0, 0
                 self.byte_size -= packet.size
                 self._packets_removed += 1
-                self.env.process(self._propagate(packet, hop, data['loss_rate']))
+                self.env.process(self._propagate(packet, hop, data["loss_rate"]))
         except simpy.Interrupt:
             return
 
     def _propagate(self, packet, hop, loss_rate):
         yield self.env.timeout(hop.propagation_s + hop.fixed_delay_s)
         self.resident.pop(packet.packet_id, None)
-        if packet.result.status != 'pending':
+        if packet.result.status != "pending":
             return
         if self.network.random.random() < loss_rate:
-            self.network._drop(packet, 'loss')
+            self.network._drop(packet, "loss")
             return
         hop.arrived_at_s = self.env.now
         self.network._forward(packet, self.v)
@@ -119,7 +117,7 @@ class _DirectedPort(Port):
     def close(self):
         self.active = False
         for packet in self.resident.values():
-            self.network._drop(packet, 'link_down')
+            self.network._drop(packet, "link_down")
         self.resident.clear()
         self.store.items.clear()
         self.busy = self.busy_packet_size = self.byte_size = 0
@@ -135,13 +133,11 @@ class PacketNetwork:
     queue_limit_packets includes the packet in service, but excludes propagation.
     """
 
-    def __init__(self, link_manager, *, env=None, queue_limit_packets=1000,
-                 seed=0, hop_limit=64):
-        if queue_limit_packets is not None and (
-                not isinstance(queue_limit_packets, int) or queue_limit_packets < 0):
-            raise ValueError('queue_limit_packets must be a nonnegative integer or None')
+    def __init__(self, link_manager, *, env=None, queue_limit_packets=1000, seed=0, hop_limit=64):
+        if queue_limit_packets is not None and (not isinstance(queue_limit_packets, int) or queue_limit_packets < 0):
+            raise ValueError("queue_limit_packets must be a nonnegative integer or None")
         if not isinstance(hop_limit, int) or hop_limit <= 0:
-            raise ValueError('hop_limit must be a positive integer')
+            raise ValueError("hop_limit must be a positive integer")
         self.link_manager = link_manager
         self.env = env if env is not None else simpy.Environment()
         self.queue_limit_packets = queue_limit_packets
@@ -166,63 +162,66 @@ class PacketNetwork:
                 self.ports[key] = _DirectedPort(self, u, v, link, data)
             else:
                 self.ports[key].data = dict(data)
-                self.ports[key].rate = data['bandwidth_bps']
+                self.ports[key].rate = data["bandwidth_bps"]
 
     def send(self, source, target, size_bytes=1500, *, flow_id=0):
         """Inject one packet now; return its mutable result record."""
         if not isinstance(size_bytes, int) or size_bytes <= 0:
-            raise ValueError('size_bytes must be a positive integer')
+            raise ValueError("size_bytes must be a positive integer")
         if not isinstance(flow_id, (int, str)):
-            raise ValueError('flow_id must be an integer or string')
+            raise ValueError("flow_id must be an integer or string")
         if source.manager is not self.link_manager.manager or target.manager is not self.link_manager.manager:
-            raise ValueError('packet endpoints must belong to the network manager')
-        result = PacketResult(len(self.results), flow_id, source.get_name(),
-                              target.get_name(), size_bytes, self.env.now)
+            raise ValueError("packet endpoints must belong to the network manager")
+        result = PacketResult(
+            len(self.results), flow_id, source.get_name(), target.get_name(), size_bytes, self.env.now
+        )
         self.results.append(result)
-        packet = Packet(self.env.now, size_bytes, result.packet_id,
-                        src=source, dst=target, flow_id=flow_id)
+        packet = Packet(self.env.now, size_bytes, result.packet_id, src=source, dst=target, flow_id=flow_id)
         packet.result = result
         self._forward(packet, source)
         return result
 
     def _drop(self, packet, reason):
-        if packet.result.status == 'pending':
-            packet.result.status = 'dropped'
+        if packet.result.status == "pending":
+            packet.result.status = "dropped"
             packet.result.drop_reason = reason
             packet.result.finished_at_s = self.env.now
 
     def _forward(self, packet, node):
         if node == packet.dst:
-            packet.result.status = 'delivered'
+            packet.result.status = "delivered"
             packet.result.finished_at_s = self.env.now
             self.sink.put(packet)
             return
         if len(packet.result.hops) >= self.hop_limit:
-            self._drop(packet, 'hop_limit')
+            self._drop(packet, "hop_limit")
             return
         route = self.link_manager.route(node, packet.dst)
         if not route or len(route) < 2:
-            self._drop(packet, 'no_route')
+            self._drop(packet, "no_route")
             return
         port = self.ports.get((node, route[1]))
         if port is None:
-            self._drop(packet, 'link_down')
+            self._drop(packet, "link_down")
             return
         port.put(packet)
 
-    def constant_rate(self, source, target, *, start_s=0, stop_s,
-                      interval_s, size_bytes=1500, flow_id=0):
+    def constant_rate(self, source, target, *, start_s=0, stop_s, interval_s, size_bytes=1500, flow_id=0):
         """Schedule packets in [start_s, stop_s), seconds from scenario start."""
-        if (not all(math.isfinite(x) for x in (start_s, stop_s, interval_s))
-                or start_s < self.env.now or stop_s <= start_s or interval_s <= 0):
-            raise ValueError('invalid traffic schedule')
+        if (
+            not all(math.isfinite(x) for x in (start_s, stop_s, interval_s))
+            or start_s < self.env.now
+            or stop_s <= start_s
+            or interval_s <= 0
+        ):
+            raise ValueError("invalid traffic schedule")
         # Validate before creating a process so errors surface at the call site.
         if not isinstance(size_bytes, int) or size_bytes <= 0:
-            raise ValueError('size_bytes must be a positive integer')
+            raise ValueError("size_bytes must be a positive integer")
         if not isinstance(flow_id, (int, str)):
-            raise ValueError('flow_id must be an integer or string')
+            raise ValueError("flow_id must be an integer or string")
         if source.manager is not self.link_manager.manager or target.manager is not self.link_manager.manager:
-            raise ValueError('packet endpoints must belong to the network manager')
+            raise ValueError("packet endpoints must belong to the network manager")
 
         def generate():
             yield self.env.timeout(start_s - self.env.now)
@@ -239,15 +238,26 @@ class PacketNetwork:
 
     def write_csv(self, path):
         """Write one row per injected packet, including pending/drop outcomes."""
-        fields = ['packet_id', 'flow_id', 'source', 'target', 'size_bytes',
-                  'sent_at_s', 'status', 'finished_at_s', 'drop_reason', 'delay_ms', 'hops']
-        with Path(path).open('w', newline='', encoding='utf-8') as stream:
+        fields = [
+            "packet_id",
+            "flow_id",
+            "source",
+            "target",
+            "size_bytes",
+            "sent_at_s",
+            "status",
+            "finished_at_s",
+            "drop_reason",
+            "delay_ms",
+            "hops",
+        ]
+        with Path(path).open("w", newline="", encoding="utf-8") as stream:
             writer = csv.DictWriter(stream, fieldnames=fields)
             writer.writeheader()
             for result in self.results:
                 row = asdict(result)
-                row['delay_ms'] = result.delay_ms
-                row['hops'] = json.dumps([
-                    {**asdict(hop), 'queue_delay_ms': hop.queue_delay_ms}
-                    for hop in result.hops], ensure_ascii=False)
+                row["delay_ms"] = result.delay_ms
+                row["hops"] = json.dumps(
+                    [{**asdict(hop), "queue_delay_ms": hop.queue_delay_ms} for hop in result.hops], ensure_ascii=False
+                )
                 writer.writerow(row)

@@ -1,6 +1,5 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 from io import BytesIO
-from typing_extensions import Self
 from .platforms import Satellite, Sgp4Satellite, PrecomputedSatellite
 from .dataset import build_dataset
 from .utils import generate_tle
