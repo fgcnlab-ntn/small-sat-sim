@@ -9,7 +9,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "networkx>=3.7",
-    "ns3>=3.44.post0",
+    "ns-py>=0.4.3",
     "pandas>=3.0.6",
     "requests>=2.34.2",
     "satvis>=0.2.4",

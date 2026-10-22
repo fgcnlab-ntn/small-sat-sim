@@ -1,7 +1,7 @@
 function config = loadScenarioConfig(configFile)
 % Read shared generation settings. Relative data paths use the config folder.
 if nargin == 0
-    configFile = fullfile(fileparts(mfilename('fullpath')), 'scenario_config.json');
+    configFile = fullfile(fileparts(mfilename('fullpath')), 'config.json');
 end
 configFile = char(configFile);
 [found, info] = fileattrib(configFile);

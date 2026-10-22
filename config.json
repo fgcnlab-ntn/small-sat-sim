@@ -25,6 +25,34 @@
   "ground_station": {
     "sample_seconds": 1,
     "input_file": "gs_data/gs.csv",
-    "output_file": "data/sample_data/sat_node.csv"
+    "output_file": "data/sample_data/gs_node.csv"
+  },
+  "experiment": {
+    "user_gs_id": 1,
+    "taipei_gs_id": 0,
+    "satellite_capacity_tflops": [
+      1,
+      10,
+      100
+    ],
+    "ground_capacity_tflops": [
+      10,
+      100,
+      1000
+    ],
+    "workload_file": "model_result/gemma3_vqav2_results.csv",
+    "workload_rows": 10,
+    "request_bytes": 1048576,
+    "response_bytes": 1024,
+    "packet_bytes": 1500,
+    "interval_s": 60,
+    "queue_limit_packets": 1000,
+    "seed": 0,
+    "links": {
+      "uplink_bps": 10000000,
+      "downlink_bps": 120000000,
+      "isl_bps": 10000000000
+    },
+    "output_dir": "output/llm_experiment"
   }
 }

@@ -56,7 +56,7 @@ class PacketResult:
 
 
 class _DirectedPort(Port):
-    """Use ns.py admission/FIFO accounting, adding lifecycle and hop tracing.
+    """Use ns.py FIFO storage, adding admission, lifecycle and hop tracing.
 
     Service overrides Port.run so a hop snapshots its attributes at service
     start, and removal can terminate service without leaking packet ownership.
@@ -69,20 +69,24 @@ class _DirectedPort(Port):
         self.data = dict(data)
         self.active = True
         self.resident = {}
-        super().__init__(network.env, rate=data["bandwidth_bps"], qlimit=network.queue_limit_packets)
+        self.queued_count = 0
+        # ns.py 0.4.x admission undercounts/overcounts the packet in service.
+        # Keep explicit occupancy while retaining its Store and FIFO behavior.
+        super().__init__(network.env, rate=data["bandwidth_bps"], qlimit=None)
 
     def put(self, packet):
         if not self.active:
             self.network._drop(packet, "link_down")
             return
         packet.result.hops.append(HopResult(self.u.get_name(), self.v.get_name(), self.env.now))
-        before = self.packets_dropped
-        event = super().put(packet)
-        if self.packets_dropped != before:
+        if self.network.queue_limit_packets is not None and self.queued_count >= self.network.queue_limit_packets:
+            self.packets_received += 1
+            self.packets_dropped += 1
             self.network._drop(packet, "queue_full")
-        else:
-            self.resident[packet.packet_id] = packet
-        return event
+            return
+        self.queued_count += 1
+        self.resident[packet.packet_id] = packet
+        return super().put(packet)
 
     def run(self):
         try:
@@ -98,7 +102,7 @@ class _DirectedPort(Port):
                 yield self.env.timeout(hop.transmission_s)
                 self.busy, self.busy_packet_size = 0, 0
                 self.byte_size -= packet.size
-                self._packets_removed += 1
+                self.queued_count -= 1
                 self.env.process(self._propagate(packet, hop, data["loss_rate"]))
         except simpy.Interrupt:
             return
@@ -120,7 +124,7 @@ class _DirectedPort(Port):
             self.network._drop(packet, "link_down")
         self.resident.clear()
         self.store.items.clear()
-        self.busy = self.busy_packet_size = self.byte_size = 0
+        self.busy = self.busy_packet_size = self.byte_size = self.queued_count = 0
         if self.action.is_alive:
             self.action.interrupt()
 
@@ -128,12 +132,11 @@ class _DirectedPort(Port):
 class PacketNetwork:
     """Packet engine using current routes, ns.py FIFO ports and PacketSink.
 
-    Call sync_topology after changing links, or use Scenario.run to drive geometry
-    or CSV replay. No-route packets drop immediately; there are no retransmits.
+    Call sync_topology after changing links, then advance env explicitly. No-route packets drop immediately; there are no retransmits.
     queue_limit_packets includes the packet in service, but excludes propagation.
     """
 
-    def __init__(self, link_manager, *, env=None, queue_limit_packets=1000, seed=0, hop_limit=64):
+    def __init__(self, link_manager, *, env=None, queue_limit_packets=1000, seed=0, hop_limit=64, retain_results=True):
         if queue_limit_packets is not None and (not isinstance(queue_limit_packets, int) or queue_limit_packets < 0):
             raise ValueError("queue_limit_packets must be a nonnegative integer or None")
         if not isinstance(hop_limit, int) or hop_limit <= 0:
@@ -145,6 +148,8 @@ class PacketNetwork:
         self.random = random.Random(seed)
         self.ports = {}
         self.results = []
+        self.retain_results = retain_results
+        self._next_packet_id = 0
         self.sink = PacketSink(self.env)
         self.sync_topology()
 
@@ -164,8 +169,12 @@ class PacketNetwork:
                 self.ports[key].data = dict(data)
                 self.ports[key].rate = data["bandwidth_bps"]
 
-    def send(self, source, target, size_bytes=1500, *, flow_id=0):
-        """Inject one packet now; return its mutable result record."""
+    def send(self, source, target, size_bytes=1500, *, flow_id=0, on_complete=None):
+        """Inject now; optionally call on_complete(result) once on delivery/drop.
+
+        The callback can run synchronously (e.g. no route). retain_results=False
+        avoids keeping a network-wide packet trace; IDs remain unique.
+        """
         if not isinstance(size_bytes, int) or size_bytes <= 0:
             raise ValueError("size_bytes must be a positive integer")
         if not isinstance(flow_id, (int, str)):
@@ -173,11 +182,14 @@ class PacketNetwork:
         if source.manager is not self.link_manager.manager or target.manager is not self.link_manager.manager:
             raise ValueError("packet endpoints must belong to the network manager")
         result = PacketResult(
-            len(self.results), flow_id, source.get_name(), target.get_name(), size_bytes, self.env.now
+            self._next_packet_id, flow_id, source.get_name(), target.get_name(), size_bytes, self.env.now
         )
-        self.results.append(result)
+        self._next_packet_id += 1
+        if self.retain_results:
+            self.results.append(result)
         packet = Packet(self.env.now, size_bytes, result.packet_id, src=source, dst=target, flow_id=flow_id)
         packet.result = result
+        packet.on_complete = on_complete
         self._forward(packet, source)
         return result
 
@@ -186,12 +198,16 @@ class PacketNetwork:
             packet.result.status = "dropped"
             packet.result.drop_reason = reason
             packet.result.finished_at_s = self.env.now
+            if packet.on_complete is not None:
+                packet.on_complete(packet.result)
 
     def _forward(self, packet, node):
         if node == packet.dst:
             packet.result.status = "delivered"
             packet.result.finished_at_s = self.env.now
             self.sink.put(packet)
+            if packet.on_complete is not None:
+                packet.on_complete(packet.result)
             return
         if len(packet.result.hops) >= self.hop_limit:
             self._drop(packet, "hop_limit")
