@@ -5,6 +5,8 @@ from sim.manager import Manager
 from sim.constellations import Constellation
 from tqdm import tqdm
 
+# 先載入設定環境
+
 with open("config.json", encoding="utf-8") as config_file:
     config = json.load(config_file)
 
@@ -35,9 +37,11 @@ ground_stations = manager.load_gs_from_csv(
     step=ground_station_config["sample_seconds"],
 )
 
+# 讓衛星跑並開始實驗
+
 for i, t in enumerate(tqdm(scenario.timer)):
     scenario.init_cycle()
 
     if i % 60 == 0:
-        # add peformance evaluation
+        # add peformance evaluation (evaluation.py)
         pass
