@@ -20,13 +20,28 @@ class RoutingPolicy(metaclass=abc.ABCMeta):
 
 
 class DijkstraRoutingPolicy(RoutingPolicy):
+    """Distance routes; nodes marked endpoint_only may originate/receive only."""
+
     def __init__(self) -> None:
         super().__init__()
 
     def update(self, link_manager: "LinkManager"):
         G = link_manager.satellites_graph
         if link_manager.update_flag or link_manager.routing_table is None:
-            link_manager.routing_table = dict(nx.all_pairs_dijkstra(G, weight="weight"))
+            endpoints = {node for node, data in G.nodes(data=True)
+                         if data.get("endpoint_only", False)}
+            if endpoints:
+                table = {}
+                for source in G:
+                    # An endpoint can originate traffic and receive traffic,
+                    # but cannot forward traffic originating at another node.
+                    view = nx.subgraph_view(
+                        G, filter_edge=lambda u, v, source=source:
+                        u == source or u not in endpoints)
+                    table[source] = nx.single_source_dijkstra(view, source, weight="weight")
+                link_manager.routing_table = table
+            else:
+                link_manager.routing_table = dict(nx.all_pairs_dijkstra(G, weight="weight"))
             link_manager.reset_update_flag()
 
 

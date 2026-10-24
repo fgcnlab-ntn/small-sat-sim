@@ -53,6 +53,7 @@
       "downlink_bps": 120000000,
       "isl_bps": 10000000000
     },
-    "output_dir": "output/llm_experiment"
+    "output_dir": "output/llm_experiment",
+    "isl_policy": "visible_matching"
   }
 }

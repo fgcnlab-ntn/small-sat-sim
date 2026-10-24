@@ -6,6 +6,7 @@
 - [x] add `evaluation.py`
 - [x] add estimated processing time
 - [x] record the current user access satellite
+- routing policy need to improved
 - using starlink topology
 - considering difference between mobile device and ground station
 - considering scenario of space datacenter
@@ -40,11 +41,26 @@ The user's access satellite is independently selected every second from visible
 satellites, with satellite ID breaking distance ties. Visibility retains the
 existing 15° ground elevation mask and 80 km ISL clearance.
 
-The Walker grid connects each satellite to adjacent slots in its own plane and
-the same slot in adjacent planes, with wraparound. Only visible candidate links
-are installed. There are at most four ISL neighbors; ground access uses separate
-terminals. Taipei connects to all visible satellites. Neither ground endpoint can
-relay other traffic. Dijkstra minimizes geometric distance. Independent runs
+`experiment.isl_policy` selects the ISL topology:
+
+- `visible_matching` (current configuration): retain visible intra-plane ring
+  neighbors, and match visible satellites across each pair of adjacent planes.
+  Each satellite gets at most one peer in each adjacent plane. Matching maximizes
+  the number of links first, then minimizes total distance; satellite indices and
+  sorted edge insertion provide reproducible selection. Recompute every second.
+- `walker_grid`: the original same-slot cross-plane grid, for baseline comparison.
+  Configurations omitting `isl_policy` retain this original policy.
+
+Both policies retain the existing visibility checks and use at most four ISL
+neighbors per satellite; ground access uses separate terminals. Cross-plane
+matching models steerable terminals with instantaneous reassignment; acquisition
+and tracking delays are not modeled. Changing peers can drop in-flight packets.
+ISLs do not provide access when the user or Taipei has no visible satellite. Taipei connects to all visible satellites. Neither ground endpoint can
+relay other traffic. Dijkstra minimizes geometric distance. After each topology
+snapshot, the experiment calls `LinkManager.update_routing_table()`; connectivity
+checks and packets both use `LinkManager.route()` and its cached table. Endpoint
+restrictions are handled by the existing `DijkstraRoutingPolicy` through the
+`endpoint_only` node attribute. Independent runs
 share geometry and routes, but never packet queues, random generators, or compute
 resources. Topology updates precede packet events at integer-second boundaries.
 The observation interval is half open: events exactly at stop time are excluded.
@@ -73,8 +89,12 @@ Each execution creates a timestamped directory under `output/llm_experiment/`:
 - `paired_requests.csv`: nine capacity pairings per request; negative
   `satellite_minus_ground_ms` means the satellite completed faster.
 - `comparisons.csv`: mean/p50/p95 of paired successful latency differences.
-- `topology.csv`: per-second access satellite, directed-link count, and Taipei
-  visibility count. Sparse-constellation outages remain failures, without fallback.
+- `topology.csv`: per-second access satellite, directed-link count, Taipei
+  visibility count, undirected cross-plane ISL count, connectivity classification
+  and the shortest user-to-Taipei path (JSON). `no_user_access` takes precedence,
+  followed by `no_taipei_access`, `isl_disconnected`, or `connected`.
+  This is instantaneous connectivity, not a guarantee that a request will finish
+  before links change. Sparse-constellation outages remain failures.
 - `experiment.json`: configuration, selected compute satellite, duration and
   SHA-256 hashes of the input files.
 
@@ -87,3 +107,19 @@ latency. Paths are JSON lists of distinct observed packet paths, not a complete
 packet trace. Partial requests have blank total delay; unfinished work at the end
 is `incomplete`, and delay percentiles include successes only. Empty successful
 sets have blank statistics. Zero success is a valid result for this constellation.
+
+With `visible_matching`, the supplied 40-satellite dataset has this route at
+simulation time 0 (the `sat_13` → `sat_21` hop crosses orbital planes):
+
+```text
+Pacific user (gs_1) → sat_15 → sat_14 → sat_13 → sat_21 → Taipei (gs_0)
+```
+
+Verify the ISL behavior with:
+
+```sh
+uv run python -m unittest discover -s tests -v
+```
+
+This policy repairs cross-plane connectivity during simultaneous ground coverage.
+It does not make the sparse constellation provide continuous ocean coverage.
