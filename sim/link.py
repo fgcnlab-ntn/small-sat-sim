@@ -73,8 +73,24 @@ class Link:
 class LinkManager:
     """Manage independent directed links between nodes."""
 
-    def __init__(self, manager: "Manager", routing_policy: RoutingPolicy = None) -> None:
+    def __init__(self, manager: "Manager", routing_policy: RoutingPolicy = None,
+                 link_config: dict | None = None) -> None:
         self.manager = manager
+        config = link_config if link_config is not None else {}
+        self.min_elevation_deg = config.get("min_elevation_deg", 15.0)
+        if (isinstance(self.min_elevation_deg, bool)
+                or not isinstance(self.min_elevation_deg, (int, float))
+                or not math.isfinite(self.min_elevation_deg)
+                or not 0 <= self.min_elevation_deg <= 90):
+            raise ValueError("min_elevation_deg must be between 0 and 90 degrees")
+        self.bandwidth_defaults = {
+            key: config.get(key, default)
+            for key, default in (("uplink_mbps", 10.0), ("downlink_mbps", 120.0), ("isl_mbps", 10_000.0))
+        }
+        for key, value in self.bandwidth_defaults.items():
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value <= 0 or not math.isfinite(value * 1_000_000)):
+                raise ValueError(f"{key} must be a finite positive Mbps value")
         self.links: dict[tuple["Platform", "Platform"], Link] = {}
         self.loggers: list[RelationLogger] = []
         # Includes both satellites and ground stations.
@@ -119,11 +135,11 @@ class LinkManager:
         kwargs = dict(kwargs)
         if "bandwidth_mbps" not in kwargs:
             if isinstance(u, GroundStation) and isinstance(v, Satellite):
-                kwargs["bandwidth_mbps"] = 10.0
+                kwargs["bandwidth_mbps"] = self.bandwidth_defaults["uplink_mbps"]
             elif isinstance(u, Satellite) and isinstance(v, GroundStation):
-                kwargs["bandwidth_mbps"] = 120.0
+                kwargs["bandwidth_mbps"] = self.bandwidth_defaults["downlink_mbps"]
             elif isinstance(u, Satellite) and isinstance(v, Satellite):
-                kwargs["bandwidth_mbps"] = 10_000.0
+                kwargs["bandwidth_mbps"] = self.bandwidth_defaults["isl_mbps"]
             else:
                 kwargs["bandwidth_mbps"] = 100.0
         link = Link(self.manager.scenario, (u, v), **kwargs)

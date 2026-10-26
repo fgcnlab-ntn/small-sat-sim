@@ -76,6 +76,8 @@ class Platform(metaclass=abc.ABCMeta):
         return great_cycle_distance(self.get_position(), peer.get_position())
 
     def is_visible(self, peer: "Platform", **kwargs) -> bool:
+        if isinstance(self, GroundStation) or isinstance(peer, GroundStation):
+            kwargs.setdefault("deg", self.manager.link_manager.min_elevation_deg)
         if isinstance(self, GroundStation):
             return is_line_of_sight_for_gs(self.get_position(), peer.get_position(), **kwargs)[0] == 1
         if isinstance(peer, GroundStation):

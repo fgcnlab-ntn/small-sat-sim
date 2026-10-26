@@ -3,7 +3,7 @@
 - user at sea area, so the base station is LEO satellite
 
 # TODO
-- [x] add `evaluation.py`
+- [x] add `experiment.py`
 - [x] add estimated processing time
 - [x] record the current user access satellite
 - routing policy need to improved
@@ -23,103 +23,55 @@
 - Gemma3 workload
   - tflops 18.4131960054605
 
-## LLM placement latency experiment
+在 `config.json` 的 `link.min_elevation_deg` 設定地面與衛星連線的最低仰角。
+目前由 15° 放寬至 5°，讓較接近地平線的衛星也能提供連線，減少 `no access`。
+此設定同時套用於 `Platform.is_visible()` 與實驗拓撲；執行入口會傳入設定。
+可設定範圍為 0–90°，未設定時維持 15°，0° 代表地平線。
+低仰角的大氣衰減與地形遮蔽未納入模型，仍可能有覆蓋空窗。
 
-Run from this checkout (Python 3.12+, dependencies installed with `uv sync`):
+## 新增實驗類別
 
-```sh
-uv run python main.py --config config.json
-uv run python -m unittest discover -s tests -v
+繼承 `sim.experiment.Experiment` 並實作 `submit()`、`sync_topology()`、
+`finish()`。基底類別提供 `manager`、`experiment_name`、獨立的 SimPy
+`env`、結果紀錄 `rows`，以及 `run_until(until_s)`（推進至絕對模擬秒數）。
+`submit()` 的參數與結果欄位可由實驗自行定義。例如：
+
+```python
+from sim.experiment import Experiment
+
+
+class DelayExperiment(Experiment):
+    def submit(self, request_id, duration_s):
+        row = {"request_id": request_id, "status": "pending"}
+        self.rows.append(row)
+        self.env.process(self._process(row, duration_s))
+
+    def _process(self, row, duration_s):
+        yield self.env.timeout(duration_s)
+        row.update(status="success", finished_at_s=self.env.now)
+
+    def sync_topology(self):
+        pass  # 此實驗不使用網路。
+
+    def finish(self):
+        for row in self.rows:
+            if row["status"] == "pending":
+                row["status"] = "incomplete"
+
+
+# manager 為現有的 Manager。
+run = DelayExperiment(manager, "delay_example")
+run.sync_topology()
+run.submit(request_id=0, duration_s=0.5)
+run.run_until(1)
+run.finish()
+print(run.rows)
 ```
 
-Configuration paths are relative to the configuration file. The experiment uses
-precomputed satellite/ground coordinates; it does not regenerate MATLAB data.
-`experiment.user_gs_id=1` is the Pacific user (0°, −150°), and
-`experiment.taipei_gs_id=0` is Taipei. The compute satellite is the closest
-satellite at simulation start, even if it is not visible, and keeps its ID.
-The user's access satellite is independently selected every second from visible
-satellites, with satellite ID breaking distance ties. Visibility retains the
-existing 15° ground elevation mask and 80 km ISL clearance.
-
-`experiment.isl_policy` selects the ISL topology:
-
-- `visible_matching` (current configuration): retain visible intra-plane ring
-  neighbors, and match visible satellites across each pair of adjacent planes.
-  Each satellite gets at most one peer in each adjacent plane. Matching maximizes
-  the number of links first, then minimizes total distance; satellite indices and
-  sorted edge insertion provide reproducible selection. Recompute every second.
-- `walker_grid`: the original same-slot cross-plane grid, for baseline comparison.
-  Configurations omitting `isl_policy` retain this original policy.
-
-Both policies retain the existing visibility checks and use at most four ISL
-neighbors per satellite; ground access uses separate terminals. Cross-plane
-matching models steerable terminals with instantaneous reassignment; acquisition
-and tracking delays are not modeled. Changing peers can drop in-flight packets.
-ISLs do not provide access when the user or Taipei has no visible satellite. Taipei connects to all visible satellites. Neither ground endpoint can
-relay other traffic. Dijkstra minimizes geometric distance. After each topology
-snapshot, the experiment calls `LinkManager.update_routing_table()`; connectivity
-checks and packets both use `LinkManager.route()` and its cached table. Endpoint
-restrictions are handled by the existing `DijkstraRoutingPolicy` through the
-`endpoint_only` node attribute. Independent runs
-share geometry and routes, but never packet queues, random generators, or compute
-resources. Topology updates precede packet events at integer-second boundaries.
-The observation interval is half open: events exactly at stop time are excluded.
-
-`experiment` controls the effective capacities in TFLOP/s, request interval,
-request/response sizes, fragment size (at most 1500 bytes), FIFO packet limit,
-seed, link rates, workload CSV and output directory. The older top-level `link`
-section is not used by this experiment; directional rates come from
-`experiment.links`. Loss and extra fixed link delay are zero. A single FIFO
-compute server processes requests at each deployment. First packet loss fails
-the request; remaining injected fragments can still occupy the network, with no
-retransmission. Inference starts only after every request fragment arrives.
-
-The first ten workload rows cycle across requests. CSV `tflops` denotes **TFLOP
-per request**, not TFLOP/s. Inference seconds = workload TFLOP / effective
-TFLOP/s. These are estimates, not measured hardware latency; the model omits
-memory bandwidth, model loading, streaming tokens and background traffic.
-The 1 MiB request and 1 KiB reply are synthetic VQA payload assumptions.
-
-Each execution creates a timestamped directory under `output/llm_experiment/`:
-
-- `requests.csv`: request outcomes, timestamps, workload, compute/access nodes,
-  request/response network delays, inference wait/service, and latency components.
-- `summary.csv`: success rate (all requests in denominator), successful-request
-  mean/p50/p95, and failed/incomplete counts for each of the six settings.
-- `paired_requests.csv`: nine capacity pairings per request; negative
-  `satellite_minus_ground_ms` means the satellite completed faster.
-- `comparisons.csv`: mean/p50/p95 of paired successful latency differences.
-- `topology.csv`: per-second access satellite, directed-link count, Taipei
-  visibility count, undirected cross-plane ISL count, connectivity classification
-  and the shortest user-to-Taipei path (JSON). `no_user_access` takes precedence,
-  followed by `no_taipei_access`, `isl_disconnected`, or `connected`.
-  This is instantaneous connectivity, not a guarantee that a request will finish
-  before links change. Sparse-constellation outages remain failures.
-- `experiment.json`: configuration, selected compute satellite, duration and
-  SHA-256 hashes of the input files.
-
-For each completed transfer, propagation/transmission/FIFO/fixed-delay components
-are measured on its **last arriving fragment**. Summing every fragment's duration
-would overcount parallel work. The critical fragment's FIFO wait includes time
-spent behind earlier fragments, so its components sum to transfer completion
-latency. Request and reply components plus compute wait/service sum to total
-latency. Paths are JSON lists of distinct observed packet paths, not a complete
-packet trace. Partial requests have blank total delay; unfinished work at the end
-is `incomplete`, and delay percentiles include successes only. Empty successful
-sets have blank statistics. Zero success is a valid result for this constellation.
-
-With `visible_matching`, the supplied 40-satellite dataset has this route at
-simulation time 0 (the `sat_13` → `sat_21` hop crosses orbital planes):
-
-```text
-Pacific user (gs_1) → sat_15 → sat_14 → sat_13 → sat_21 → Taipei (gs_0)
-```
-
-Verify the ISL behavior with:
-
-```sh
-uv run python -m unittest discover -s tests -v
-```
-
-This policy repairs cross-plane connectivity during simultaneous ground coverage.
-It does not make the sparse constellation provide continuous ocean coverage.
+自訂 `__init__()` 時需呼叫 `super().__init__(manager, experiment_name)`。
+使用網路的實驗應以 `self.env` 建立自己的 `PacketNetwork`，避免不同實驗共用佇列。
+每次更新共享拓撲後，先呼叫 `sync_topology()`，再提交工作與 `run_until()`；
+基底類別不會自動更新 Manager 的場景時間或拓撲。
+時間邊界上的一般事件會留待下一次推進處理；`finish()` 不應繼續推進時間。
+`LLMRun`、實驗拓撲、封包傳輸與 CSV 匯出位於 `sim/experiment.py`；
+負責讀取設定、建立場景與執行實驗的 `run_experiment()` 位於 `main.py`。

@@ -17,7 +17,10 @@
     "output_file": "data/sample_data/sat_node.csv"
   },
   "link": {
-    "bandwidth_bps": 100000000,
+    "min_elevation_deg": 5,
+    "uplink_mbps": 10,
+    "downlink_mbps": 120,
+    "isl_mbps": 10000,
     "propagation_delay_ms": null,
     "queue_delay_ms": 0,
     "loss_rate": 0
@@ -53,7 +56,7 @@
       "downlink_bps": 120000000,
       "isl_bps": 10000000000
     },
-    "output_dir": "output/llm_experiment",
+    "output_dir": "result/sea_user_inference",
     "isl_policy": "visible_matching"
   }
 }

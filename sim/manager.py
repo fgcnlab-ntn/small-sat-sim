@@ -14,13 +14,14 @@ class Manager:
         scenario: "Scenario",
         name: str = "DefaultManager",
         routing_policy: RoutingPolicy = DijkstraRoutingPolicy(),
+        link_config: dict | None = None,
     ) -> None:
         self.scenario = scenario
         self.name = name
         self.constellations: list[Constellation] = []
         self.satellites: list[Satellite] = []
         self.platforms = {}
-        self.link_manager: LinkManager = LinkManager(self, routing_policy=routing_policy)
+        self.link_manager: LinkManager = LinkManager(self, routing_policy=routing_policy, link_config=link_config)
 
         self.datasets: list[Dataset] = []
 
