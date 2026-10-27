@@ -22,7 +22,6 @@ class Link:
         bandwidth_mbps: float = 100.0,
         propagation_delay_ms: float = None,
         queue_delay_ms: float = 0.0,
-        loss_rate: float = 0.0,
     ) -> None:
         peers = tuple(peers)
         if len(peers) != 2 or peers[0] == peers[1]:
@@ -31,14 +30,12 @@ class Link:
         self.peers = peers
         if (not math.isfinite(bandwidth_mbps) or bandwidth_mbps <= 0
                 or not math.isfinite(queue_delay_ms) or queue_delay_ms < 0
-                or not math.isfinite(loss_rate) or not 0 <= loss_rate <= 1
                 or (propagation_delay_ms is not None and
                     (not math.isfinite(propagation_delay_ms) or propagation_delay_ms < 0))):
             raise ValueError("invalid link performance properties")
         self.bandwidth_mbps = bandwidth_mbps
         self.propagation_delay_ms = propagation_delay_ms
         self.queue_delay_ms = queue_delay_ms
-        self.loss_rate = loss_rate
         self.available_at_ms = 0.0
 
         self.logger = RelationLogger(self, self.scenario.timer.get_time())
@@ -77,6 +74,8 @@ class LinkManager:
                  link_config: dict | None = None) -> None:
         self.manager = manager
         config = link_config if link_config is not None else {}
+        if "loss_rate" in config:
+            raise ValueError("loss_rate is no longer supported; random loss is not modeled")
         self.min_elevation_deg = config.get("min_elevation_deg", 15.0)
         if (isinstance(self.min_elevation_deg, bool)
                 or not isinstance(self.min_elevation_deg, (int, float))
@@ -118,7 +117,6 @@ class LinkManager:
             "propagation_delay_ms": link.get_propagation_delay_ms(),
             "bandwidth_bps": link.bandwidth_bps,
             "queue_delay_ms": link.queue_delay_ms,
-            "loss_rate": link.loss_rate,
         }
 
     def _can_connect(self, u: "Platform", v: "Platform") -> bool:
@@ -207,7 +205,7 @@ class LinkManager:
                 u.links[v] = v.incoming_links[u] = link
                 self.loggers.append(link.logger)
                 self.new_established_link_count += 1
-            for name in ("bandwidth_bps", "propagation_delay_ms", "queue_delay_ms", "loss_rate"):
+            for name in ("bandwidth_bps", "propagation_delay_ms", "queue_delay_ms"):
                 setattr(link, name, data[name])
             self.satellites_graph.add_edge(u, v, weight=data["distance_m"], **data)
         self.update_flag = True

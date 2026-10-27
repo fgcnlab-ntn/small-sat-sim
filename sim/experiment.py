@@ -13,8 +13,23 @@ import numpy as np
 import simpy
 
 from .manager import Manager
-from .packets import PacketNetwork
+from .transfers import TransferNetwork, validate_queue_limit, validate_recovery_settings, validate_size
 from .utils import is_line_of_sight, is_line_of_sight_for_gs
+
+
+def transfer_settings(settings):
+    """Apply whole-transfer defaults and validate before loading scene data."""
+    obsolete = {"packet_bytes", "queue_limit_packets", "seed"} & settings.keys()
+    if obsolete:
+        raise ValueError(f"unsupported experiment settings: {', '.join(sorted(obsolete))}; "
+                         "use request_bytes, response_bytes and queue_limit_transfers")
+    settings = dict(request_bytes=1048576, response_bytes=1024, queue_limit_transfers=1000,
+                    link_down_policy="resend", retry_interval_s=1.0) | settings
+    for key in ("request_bytes", "response_bytes"):
+        validate_size(settings[key], key)
+    validate_queue_limit(settings["queue_limit_transfers"])
+    validate_recovery_settings(settings["link_down_policy"], settings["retry_interval_s"])
+    return settings
 
 
 class Experiment(ABC):
@@ -87,9 +102,9 @@ class ExperimentTopology:
     satellite. Ground nodes are marked endpoint-only to prevent relaying.
     Link attributes and the routing table are updated through LinkManager.
 
-    This class does not advance simulation time or own packet queues. The
+    This class does not advance simulation time or own transfer queues. The
     caller updates scenario time, calls update(), synchronizes each run's
-    PacketNetwork, then advances the independent packet environments.
+    TransferNetwork, then advances the independent transfer environments.
     """
 
     def __init__(self, manager, user, ground, planes, links, isl_policy="walker_grid"):
@@ -162,7 +177,6 @@ class ExperimentTopology:
                 distance_m=distance,
                 propagation_delay_ms=distance / 299792458 * 1000,
                 queue_delay_ms=0.0,
-                loss_rate=0.0,
             )
             edges.extend([(u, v, dict(common, bandwidth_bps=forward)), (v, u, dict(common, bandwidth_bps=reverse))])
 
@@ -192,19 +206,21 @@ class ExperimentTopology:
 class LLMRun(Experiment):
     def __init__(self, manager: Manager, user, target, placement, capacity, settings):
         super().__init__(manager, f"llm_{placement}_{capacity:g}_tflops")
-        self.network = PacketNetwork(
+        settings = transfer_settings(settings)
+        self.network = TransferNetwork(
             manager.link_manager,
             env=self.env,
             retain_results=False,
-            queue_limit_packets=settings["queue_limit_packets"],
-            seed=settings["seed"],
+            queue_limit_transfers=settings["queue_limit_transfers"],
+            link_down_policy=settings["link_down_policy"],
+            retry_interval_s=settings["retry_interval_s"],
         )
         self.user, self.target = user, target
         self.placement, self.capacity, self.settings = placement, capacity, settings
         self.server = simpy.Resource(self.network.env, capacity=1)
 
     def sync_topology(self) -> None:
-        """Refresh this run's packet queues using the manager's current links."""
+        """Refresh this run's transfer queues using the manager's current links."""
         self.network.sync_topology()
 
     def submit(self, request_id, workload, access):
@@ -230,6 +246,10 @@ class LLMRun(Experiment):
             transmission_ms=None,
             network_queue_ms=None,
             fixed_delay_ms=None,
+            recovery_wait_ms=None,
+            interrupted_network_ms=None,
+            request_retries=None,
+            response_retries=None,
             request_paths=[],
             response_paths=[],
         )
@@ -239,22 +259,22 @@ class LLMRun(Experiment):
     def _request(self, row):
         """Run upload, FIFO inference and reply, updating the request's record."""
         env, settings = self.network.env, self.settings
-        totals = dict(propagation_ms=0.0, transmission_ms=0.0, network_queue_ms=0.0, fixed_delay_ms=0.0)
+        totals = dict(propagation_ms=0.0, transmission_ms=0.0, network_queue_ms=0.0, fixed_delay_ms=0.0,
+                      recovery_wait_ms=0.0, interrupted_network_ms=0.0)
         for phase, source, target, size in (
             ("request", self.user, self.target, settings["request_bytes"]),
             ("response", self.target, self.user, settings["response_bytes"]),
         ):
             sent = env.now
-            outcome = yield transfer(
-                self.network, source, target, size, settings["packet_bytes"], f"{row['request_id']}:{phase}"
-            )
-            row[f"{phase}_paths"] = sorted(outcome["paths"])
-            if not outcome["ok"]:
-                row.update(status="failed", failure_reason=f"{phase}:{outcome['reason']}", finished_at_s=env.now)
+            outcome = yield self.network.send(source, target, size, flow_id=f"{row['request_id']}:{phase}")
+            row[f"{phase}_paths"] = outcome.paths
+            row[f"{phase}_retries"] = outcome.retries
+            if outcome.status != "delivered":
+                row.update(status="failed", failure_reason=f"{phase}:{outcome.failure_reason}", finished_at_s=env.now)
                 return
             row[f"{phase}_network_ms"] = (env.now - sent) * 1000
             for key in totals:
-                totals[key] += outcome[key]
+                totals[key] += outcome.components_ms[key]
             if phase == "request":
                 queued_at = env.now
                 with self.server.request() as slot:
@@ -286,39 +306,6 @@ def ground_connectivity(manager, user, ground):
     if route is None:
         return "isl_disconnected", []
     return "connected", [node.get_name() for node in route]
-
-
-def transfer(network, source, target, size, mtu, flow_id):
-    """Resolve on the first loss or after every fragment has arrived."""
-    done = network.env.event()
-    remaining = math.ceil(size / mtu)
-    paths = set()
-    critical = None
-
-    def completed(packet):
-        nonlocal remaining, critical
-        paths.add(tuple([packet.source] + [h.target for h in packet.hops]))
-        if done.triggered:
-            return
-        if packet.status == "dropped":
-            done.succeed(dict(ok=False, reason=packet.drop_reason, paths=paths))
-            return
-        remaining -= 1
-        critical = packet
-        if remaining == 0:
-            # Decompose the last arriving fragment, not the sum across parallel
-            # packets. Its FIFO wait includes serialization of earlier fragments.
-            components = dict(
-                propagation_ms=sum(h.propagation_s for h in critical.hops) * 1000,
-                transmission_ms=sum(h.transmission_s for h in critical.hops) * 1000,
-                network_queue_ms=sum(h.queue_delay_ms for h in critical.hops),
-                fixed_delay_ms=sum(h.fixed_delay_s for h in critical.hops) * 1000,
-            )
-            done.succeed(dict(ok=True, paths=paths, **components))
-
-    for offset in range(0, size, mtu):
-        network.send(source, target, min(mtu, size - offset), flow_id=flow_id, on_complete=completed)
-    return done
 
 
 def write_csv(path, rows):

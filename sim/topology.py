@@ -10,7 +10,7 @@ from typing import Any
 import networkx as nx
 from .platforms import Platform
 
-ATTRIBUTES = ("distance_m", "propagation_delay_ms", "bandwidth_bps", "queue_delay_ms", "loss_rate")
+ATTRIBUTES = ("distance_m", "propagation_delay_ms", "bandwidth_bps", "queue_delay_ms")
 FIELDS = ("record_type", "timestamp", "source", "target", *ATTRIBUTES,
           "start", "stop", "step", "node_id", "kind", "link_limit")
 
@@ -107,7 +107,7 @@ class Topology:
                     raise ValueError("Self-link or duplicate link in snapshot CSV")
                 data = {name: float(row[name]) for name in ATTRIBUTES}
                 if (any(not math.isfinite(value) or value < 0 for value in data.values())
-                        or data["bandwidth_bps"] == 0 or data["loss_rate"] > 1):
+                        or data["bandwidth_bps"] == 0):
                     raise ValueError("Invalid snapshot link attributes")
                 edges[key] = (u, v, data)
             yield now, list(edges.values())

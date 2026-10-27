@@ -11,7 +11,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from sim.constellations import Constellation
-from sim.experiment import ExperimentTopology, LLMRun, export_results, ground_connectivity
+from sim.experiment import ExperimentTopology, LLMRun, export_results, ground_connectivity, transfer_settings
 from sim.manager import Manager
 from sim.simulation import Scenario
 
@@ -19,7 +19,8 @@ from sim.simulation import Scenario
 def run_experiment(config_path, *, progress=True):
     config_path = Path(config_path).resolve()
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    settings = config["experiment"]
+    settings = transfer_settings(config["experiment"])
+    config["experiment"] = settings
     # Shared LinkManager defaults also govern the experiment's snapshot links.
     link_config = config.get("link", {})
     links = {
@@ -43,12 +44,10 @@ def run_experiment(config_path, *, progress=True):
     duration = (stop - start).total_seconds()
     if duration <= 0 or simulation["step"] != 1 or not duration.is_integer():
         raise ValueError("experiment requires a positive whole-second duration and step=1")
-    for key in ("request_bytes", "response_bytes", "packet_bytes", "interval_s", "workload_rows"):
+    for key in ("interval_s", "workload_rows"):
         value = settings[key]
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise ValueError(f"{key} must be a positive integer")
-    if settings["packet_bytes"] > 1500:
-        raise ValueError("packet_bytes must not exceed 1500")
     for values in (settings["satellite_capacity_tflops"], settings["ground_capacity_tflops"]):
         if not values or len(set(values)) != len(values) or any(not math.isfinite(v) or v <= 0 for v in values):
             raise ValueError("capacities must be unique finite positive numbers")
@@ -168,7 +167,9 @@ def run_experiment(config_path, *, progress=True):
             selected_compute_satellite=topology.compute.get_name(),
             input_sha256=hashes,
             duration_s=duration,
-            decomposition="last-arriving fragment per transfer",
+            network_model=f"SimPy whole-transfer FIFO; link_down_policy={settings['link_down_policy']}; "
+                          "no fragmentation or random loss",
+            decomposition="retained hop delays + recovery wait + interrupted work per request/response transfer",
             inference_model="TFLOP / effective TFLOP/s; estimate, not hardware measurement",
         ),
     )
